@@ -1,22 +1,23 @@
 ---
 title: Security hardening
 description: A checklist for running Dockmesh on a network where not everyone is trusted, and every outbound connection the server and the agent make.
-lastUpdated: 2026-11-09T15:57:59Z
+lastUpdated: 2026-12-12T02:35:13Z
 ---
 
 Dockmesh talks to the Docker socket, and access to the Docker socket amounts to root on the host. Anyone who controls Dockmesh controls every host it manages. Work through this list once after installing, and again when you add users or hosts.
 
 ## Network exposure
 
-**Put Dockmesh behind a TLS reverse proxy.** The server only speaks plain HTTP on `DOCKMESH_HTTP_ADDR` (default `:8080`, all interfaces). Terminate TLS in a reverse proxy and bind Dockmesh to loopback, so port 8080 is never reachable from the network:
+**Serve Dockmesh over TLS.** New installs serve HTTPS on port 8080 with Dockmesh's own certificate unless you chose another option in the setup wizard. Installs from before 0.6 keep plain HTTP until you set `DOCKMESH_TLS_MODE`. To put your own reverse proxy in front, terminate TLS there and bind Dockmesh to loopback, so port 8080 is never reachable from the network:
 
 ```bash
-# /var/lib/dockmesh/dockmesh.env
+# /etc/dockmesh/dockmesh.env
+DOCKMESH_TLS_MODE=proxy
 DOCKMESH_HTTP_ADDR=127.0.0.1:8080
 DOCKMESH_BASE_URL=https://dockmesh.example.com
 ```
 
-Set `DOCKMESH_BASE_URL` to the public `https://` address. Dockmesh uses it for SSO redirect URLs, invite links and the URLs in agent install commands; agents download their installer from it. It wins over **Base URL** under **Settings → General**.
+Set `DOCKMESH_BASE_URL` to the public `https://` address. Dockmesh uses it for SSO redirect URLs and invite links, and derives the agents' address from it when no agent URL is set. It wins over **Base URL** under **Settings → General**.
 
 **Tell Dockmesh which proxies to trust.** Dockmesh believes `X-Forwarded-For`, `X-Real-IP` and `X-Forwarded-Proto` only from trusted proxies, by default loopback. A proxy on the same machine needs no configuration. For a proxy on another machine, add its address under **Settings → General → Trusted proxies** (or `DOCKMESH_TRUSTED_PROXIES`), and nothing else: whoever connects from a trusted address can set the client address that rate limits, sessions and the audit log use. Until it's configured, admins get a notice when forwarding headers arrive from an untrusted peer. See [Authentication](/docs/features/authentication/#client-address-and-trusted-proxies).
 
@@ -47,12 +48,12 @@ location ~ ^/api/v1/auth/(login|mfa)$ {
 
 | Port | Purpose | Allow from |
 |---|---|---|
-| 443 (your proxy) | Web UI, API, agent installer | Users, CI, agent hosts |
+| 443 (your proxy) | Web UI, API | Users, CI |
 | 8080 | Dockmesh HTTP | Loopback only |
 | 8443 | Agent enrollment and mTLS connections (`DOCKMESH_AGENT_LISTEN`) | Agent hosts only |
 | 80, 443 | Managed Caddy proxy, only when enabled | As your published apps require |
 
-Agents enroll only on the agent listener, over TLS checked against the agents CA. The old route `POST /api/v1/agents/enroll` on the HTTP port answers `410 Gone`.
+Agents enroll only on the agent listener, over TLS checked against the agents CA.
 
 The agent listener always runs; an empty `DOCKMESH_AGENT_LISTEN` falls back to `:8443`. If you don't use remote agents, block 8443 in the firewall. Agent hosts need no inbound ports at all. See [Ports](/docs/reference/ports/).
 
@@ -62,7 +63,7 @@ The managed proxy container `dockmesh-proxy` uses host networking. Its admin API
 
 ## Setup wizard
 
-The setup wizard is open only while no admin user exists, for 30 minutes after each server start; `DOCKMESH_SETUP_FORCE=true` never reopens it once an admin exists. The wizard's endpoints need no sign-in; they refuse cross-site browser requests. Its URL test makes the server fetch the URL you enter, but refuses loopback, link-local and multicast addresses and private addresses of other machines; only this server's own private addresses on ports 80, 443 and its HTTP port are allowed. Finish setup right after installing, from a trusted network, and keep port 8080 closed to everyone else until then. Afterwards, check that `DOCKMESH_SETUP_FORCE` is gone from `dockmesh.env`. The wizard removes it, but reports a warning if it can't.
+The setup wizard opens only on an install without user accounts that was never set up (no env file, no database, no data) or whose env file still has `DOCKMESH_SETUP_FORCE=true`. Any other install never opens it, even without accounts or without an admin; `DOCKMESH_SETUP_FORCE=true` never reopens it once accounts exist. Nothing of the wizard answers before the one-time setup code from `sudo dockmesh setup new-code` is entered: only the code form, a bare status and the health checks. The code can't be turned off, is never logged, expires after 2 hours and locks after 20 wrong attempts (5 per address per 15 minutes). The wizard's endpoints refuse cross-site browser requests. Its URL test makes the server fetch the URL you enter, but refuses loopback, link-local and multicast addresses and private addresses of other machines; only this server's own private addresses on ports 80, 443 and its HTTP port are allowed. Finish setup right after installing, from a trusted network, and keep port 8080 closed to everyone else until then. Afterwards, check that `DOCKMESH_SETUP_FORCE` is gone from `dockmesh.env`. The wizard removes it, but reports a warning if it can't.
 
 ## Users and roles
 
@@ -81,16 +82,22 @@ The push webhook of a git-backed stack only works with a webhook secret of at le
 
 ## Agents
 
-- The install command downloads a script from `DOCKMESH_BASE_URL`. The script carries the CA fingerprint and the checksums of the agent binary, so serve the base URL over `https://`.
+- The install command downloads the installer and the agent binary from the agent port and pins the agent listener's public key, so a wrong server stops curl before the script runs. Commands created by earlier versions (`<base-url>/install/agent.sh?token=…`) still work but fetch the script from the base URL: with an `http://` base URL, run those only from a trusted network, or copy a new command from **Hosts → Add host**.
 - The agent enrolls over HTTPS on the agent port and checks the server's certificate against the pinned CA fingerprint. It refuses plain-HTTP enrollment unless started with `--insecure-enroll` (or `DOCKMESH_INSECURE_ENROLL=true`); use that only in an isolated lab.
-- Enrollment tokens expire after 24 hours (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`, a Go duration such as `72h`). Treat an install command like a password until then, and revoke hosts you never finished enrolling.
-- Agent self-upgrades download the binary from the agent listener over the agent's mTLS connection and check it against the SHA-256 the server sends.
-- Revoking a host closes a connected agent's session. Stop the agent service on the host as well; see [Uninstall](/docs/operations/uninstall/#remove-an-agent).
+- Enrollment tokens expire after 1 hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`, a Go duration such as `4h`). Treat an install command like a password until then, and revoke hosts you never finished enrolling.
+- Managed agents install only releases with a valid signature, through a root updater that rolls back when the new version doesn't connect. Legacy agents check only the SHA-256 the server sends; [move them](/docs/features/multi-host/#legacy-layout).
+- Revoking a host closes a connected agent's session. Remove the agent on the host with `sudo dockmesh-agent uninstall`; see [Uninstall](/docs/operations/uninstall/#agents).
 
 ## Secrets and files
 
-- Leave `DOCKMESH_SECRETS_ENCRYPT_ENV` at `true`. With it off, stack `.env` files, registry passwords, SSO client secrets, the LDAP bind password, backup target credentials and git credentials are stored in plaintext, and backups are not encrypted.
-- Some secrets are plaintext even with encryption on: the agent's mirrored `.env` files on remote hosts (mode `0600`), secrets generated by templates (written into `compose.yaml`), and, in the database, global environment variables not marked as secret, notification channel tokens and passwords, the SAML service-provider key, TOTP secrets and the audit webhook secret. Protect the database file and every copy of it, including system backups and `dockmesh db backup` output.
+- Leave `DOCKMESH_SECRETS_ENCRYPT_ENV` at `true`. With it off, stack `.env` files, registry passwords, SSO client secrets, the LDAP bind password, backup target credentials and git credentials are stored in plaintext, and backups can't be encrypted: jobs set to encrypt fail instead of writing a plaintext archive, and other jobs write plaintext archives.
+- Some secrets are plaintext even with encryption on:
+  - `.env` copies that agents before 0.6.0 kept on remote hosts (removed at the next deploy of each stack, unless a container bind-mounts them);
+  - the environment of running containers (Docker keeps it in plaintext and shows it in `docker inspect` on that host);
+  - secrets of custom templates that put them into `compose.yaml`, and of stacks deployed from the PostgreSQL, MySQL or Vaultwarden template before 0.5.2;
+  - in the database: global environment variables not marked as secret, notification channel tokens and passwords, the SAML service-provider key, TOTP secrets, the audit webhook secret, and secret proxy request headers and forward-auth queries (those also in the proxy's config volume).
+
+  Protect the database file and every copy of it, including system backups and `dockmesh db backup` output.
 - Keep the data root private. `install.sh` creates it as `dockmesh:docker` with mode `750`, and the server creates the age key with mode `0400`. Installs moved off root by an upgrade are `dockmesh:dockmesh` with mode `700`. On a fresh install, members of the `docker` group can read it, so keep that group to people who would have root anyway, or tighten it:
 
   ```bash
@@ -113,9 +120,10 @@ Dockmesh sends no telemetry. Everything below is a connection the server, the ag
 | Connection | Goes to | When | How to turn it off |
 |---|---|---|---|
 | Release check | `api.github.com` (latest Dockmesh release) and `github.com/Dockmesh/dockmesh/releases/download/…` (its `release-manifest.json`) | 30 seconds after start, then every 2 hours by default (15 minutes to 7 days), and on **Check now** | **Settings → Updates**: switch off **Check for updates**. **Check now** still works |
+| Release downloads | `github.com/Dockmesh/dockmesh/releases/download/…` | **Update now**, and once per version when managed agents are upgraded | Don't use **Update now**; place the [agent release files](/docs/operations/upgrade/#upgrading-agents) by hand |
 | Image update checks | the registry of every image a running container on the server uses, through the server's Docker daemon, with credentials from **Registries** | every 30 minutes | Can't be turned off. Agent hosts aren't checked |
 | Update details | `hub.docker.com` (tag and description) and `api.github.com` (the project's latest release) for Docker Hub images | when you open a container's updates | Don't open it |
-| Image pulls | registries, through the Docker daemon of the host | deploys, **Pull**, image updates; helper images `alpine` and `busybox` from Docker Hub for volume backups, browsing and copies; the Caddy image when the proxy is enabled | Mirror the images and use a registry you control. Helper images are pinned by digest, so a release that changes one needs the new digest on the host before the first backup, browse or copy; a copy loaded with `docker load` may not carry its digest and then doesn't count |
+| Image pulls | registries, through the Docker daemon of the host | deploys, **Pull**, image updates; helper images `alpine` and `busybox` from Docker Hub for volume backups, browsing and copies, and for deleting stack data owned by another user; the Caddy image when the proxy is enabled | Mirror the images and use a registry you control. Helper images are pinned by digest, so a release that changes one needs the new digest on the host before the first backup, browse or copy; a copy loaded with `docker load` may not carry its digest and then doesn't count |
 | Registry test login | the registry, through the server's Docker daemon | when you click **Test login** or **Test connection** under **Registries** | Don't test |
 | Grype vulnerability database | Anchore's servers (`grype` subprocess) | on scans: the first scan downloads the database, later scans check for a newer one | `GRYPE_DB_AUTO_UPDATE=false` in `dockmesh.env`; Grype may then refuse to scan once the database is too old |
 | Grype application update check | Anchore's servers (`grype` subprocess) | never by default: Dockmesh runs Grype with `GRYPE_CHECK_FOR_APP_UPDATE=false`. Set the variable to `true` in `dockmesh.env` to get the check on each scan | Off unless you turn it on |
@@ -124,7 +132,7 @@ Dockmesh sends no telemetry. Everything below is a connection the server, the ag
 | OIDC providers | the issuer (discovery, keys, token endpoint) | sign-in through the provider (discovery cached for 30 minutes), **Test discovery** | Disable or delete the provider |
 | OAuth2 providers | token and userinfo URLs | sign-in, provider test | Disable or delete the provider |
 | LDAP providers | the directory host and port | every LDAP sign-in, provider test | Disable or delete the provider |
-| SAML providers | none; the browser carries the redirects, and the IdP metadata is pasted | | |
+| SAML providers | the **Metadata URL** of the provider, and the IdP's artifact resolution URL if it uses the artifact binding; otherwise the browser carries the sign-in | when the provider is saved, at server start and once a day; artifact resolution at sign-in | Paste the metadata XML instead of a URL |
 | Backup targets | S3, SFTP, SMB or WebDAV servers | backup runs, restores, target tests, audit log archiving to a target | Use local targets only |
 | Git sources | the repository URL (HTTPS or SSH) | on creating or saving the source, every 300 seconds per git-backed stack by default, on webhook and on manual sync | Set the poll interval to 0; sync by webhook or by hand |
 | Certificate checks | `<site hostname>:443` for each proxy site | the reverse proxy and overview pages, alert rules for certificate expiry | Don't create proxy sites, or rules for certificate expiry |
@@ -144,6 +152,6 @@ The browser loads template icons from the HTTPS URLs the templates name; the Con
 | Enrollment | the enroll URL on the agent port (`https://…:8443/enroll`) | first start | Not needed after enrolling |
 | Status check | the agent URL, a TLS handshake only | when you run `dockmesh-agent status` | Don't run it |
 | Self-upgrade | the agent listener's binary endpoint, mTLS | when an admin upgrades the agent | Don't upgrade from the UI |
-| Image pulls | registries, through the host's Docker daemon, with credentials the server sends for registries in scope | deploys, scaling and **Pull** on that host; `busybox` from Docker Hub for volume exports; `alpine` from Docker Hub for browsing a volume the agent can't read directly | Mirror the images |
+| Image pulls | registries, through the host's Docker daemon, with credentials the server sends for registries in scope | deploys, scaling and **Pull** on that host; `busybox` from Docker Hub for volume exports and for deleting stack data owned by another user; `alpine` from Docker Hub for browsing a volume the agent can't read directly | Mirror the images |
 
-Backups of agent volumes stream through the agent connection; the server writes them to the backup target. The agent installer itself downloads the installer script and binary from `DOCKMESH_BASE_URL` and, when Docker is missing, runs `https://get.docker.com`. The server installer `install.sh` downloads from GitHub and installs a pinned Grype release from `github.com/anchore/grype/releases`, checked against a SHA-256 in the script, unless `DOCKMESH_NO_SCANNER=1` is set.
+Backups of agent volumes stream through the agent connection; the server writes them to the backup target. The agent installer downloads its script and binary from the server's agent port and, when Docker is missing, runs `https://get.docker.com`. The server installer `install.sh` downloads from GitHub and installs a pinned Grype release from `github.com/anchore/grype/releases`, checked against a SHA-256 in the script, unless `DOCKMESH_NO_SCANNER=1` is set.

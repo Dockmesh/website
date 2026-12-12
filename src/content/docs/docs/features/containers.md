@@ -1,7 +1,7 @@
 ---
 title: Containers
 description: Find containers across hosts, read their logs, open a shell, browse their files and start, stop or remove them.
-lastUpdated: 2026-11-03T09:41:58Z
+lastUpdated: 2026-12-11T08:55:28Z
 ---
 
 **Containers** in the sidebar lists every container on the host selected in the host switcher, or on all hosts in your scope with **All hosts**. It includes containers that belong to stacks and standalone ones started outside Dockmesh.
@@ -85,4 +85,4 @@ In the UI, containers with the `dockmesh.component` label (the proxy and the hel
 
 In the role editor the **Containers** area gives `containers.view` and `containers.logs` at **View**, adds `containers.update` at **Operate**, and `containers.delete` and `containers.upgrade` at **Manage**. The three extras are granted separately.
 
-Every permission is checked against the container's host and, for stack containers, its stack, so an assignment limited to some hosts, host tags or stacks only reaches those containers, also for inspect, metrics, logs and file downloads. Without the env extra, inspect returns the container's configuration without its environment variables. See [Permissions](/docs/concepts/permissions/).
+Every permission is checked against the container's host and, for stack containers, its stack, so an assignment limited to some hosts, host tags or stacks only reaches those containers, also for inspect, metrics, logs, file downloads, the dashboard counts and network member lists. Without the env extra, inspect returns the container's configuration without its environment variables. See [Permissions](/docs/concepts/permissions/).

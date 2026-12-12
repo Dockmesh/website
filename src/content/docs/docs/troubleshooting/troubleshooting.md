@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
 description: Symptoms, causes and fixes for the problems Dockmesh admins run into most often.
-lastUpdated: 2026-11-10T14:18:45Z
+lastUpdated: 2026-12-12T02:35:13Z
 ---
 
 Each entry starts with the symptom as you see it, an error message or a behaviour, followed by the cause and the fix. Most fixes start with a log, so read the first section even if your problem is somewhere else.
@@ -10,9 +10,8 @@ Each entry starts with the symptom as you see it, an error message or a behaviou
 
 | Install | Server log | Agent log |
 |---|---|---|
-| Linux, `install.sh` or `dockmesh init` (systemd unit `dockmesh.service`) | `journalctl -u dockmesh` | `journalctl -u dockmesh-agent` on the agent host |
+| Linux, `install.sh` or `dockmesh setup apply` (systemd unit `dockmesh.service`) | `journalctl -u dockmesh` | `journalctl -u dockmesh-agent` on the agent host |
 | macOS (launchd `dev.dockmesh.service`) | `/usr/local/var/log/dockmesh.log` and `/usr/local/var/log/dockmesh.err` | not applicable |
-| Docker image built from the repository | `docker logs <container>` | not applicable |
 
 ```bash
 sudo systemctl status dockmesh
@@ -21,7 +20,7 @@ sudo journalctl -u dockmesh-agent -n 100     # on the agent host
 docker logs dockmesh-proxy                   # the reverse proxy (Caddy)
 ```
 
-The server logs JSON at `info` level. For more detail, set these in the env file (`/var/lib/dockmesh/dockmesh.env` on a default Linux install) and restart:
+The server logs JSON at `info` level. For more detail, set these in the env file (`/etc/dockmesh/dockmesh.env`) and restart:
 
 ```bash
 DOCKMESH_LOG_LEVEL=debug   # debug | info | warn | error
@@ -38,7 +37,7 @@ sudo -u dockmesh dockmesh doctor
 
 It checks that the configuration loads, that the database opens and answers, that the data directory exists (warning only), that the Docker daemon answers (warning only), that the agent CA and server certificate load, and that the data directory is writable. It exits non-zero if a check fails.
 
-Like the other `dockmesh` subcommands, `doctor` loads the first env file it finds among `/var/lib/dockmesh/dockmesh.env`, `/data/dockmesh.env` and `/usr/local/var/dockmesh/dockmesh.env`, unless `DOCKMESH_DB_PATH` is already set in your shell. For any other location pass it explicitly: `sudo -u dockmesh dockmesh doctor --env-file /srv/dockmesh/dockmesh.env`. Run it as the service user so files it creates keep the right owner.
+Like the other `dockmesh` subcommands, `doctor` loads the first env file it finds among `/etc/dockmesh/dockmesh.env`, `/var/lib/dockmesh/dockmesh.env`, `/data/dockmesh.env` and `/usr/local/var/dockmesh/dockmesh.env`, unless `DOCKMESH_DB_PATH` is already set in your shell. For any other location pass it explicitly: `sudo -u dockmesh dockmesh doctor --env-file /srv/dockmesh/dockmesh.env`. Run it as the service user so files it creates keep the right owner.
 
 ## Installation and sign-in
 
@@ -52,7 +51,7 @@ Like the other `dockmesh` subcommands, `doctor` loads the first env file it find
 | `http server error` | The listener failed, usually because another process holds the port. |
 | `db open failed` / `db migrate failed` | The database path is wrong, not writable by the service user, or a migration failed (see [Upgrades](#upgrades)). |
 | `docker daemon not reachable yet` | Dockmesh runs, but container endpoints return 503 until Docker answers. |
-| `server starting in setup-mode` | The install wizard owns the UI. Open `/setup`. |
+| `Setup mode. Get a setup code with: sudo dockmesh setup new-code` | The install wizard owns the UI. Run the command, then open the link it prints. |
 
 **Fix:** for a port conflict, find the other process and either stop it or set `DOCKMESH_HTTP_ADDR=:<port>` in the env file. For Docker, check the daemon and that the service user is in the `docker` group.
 
@@ -64,27 +63,28 @@ id dockmesh
 
 See [Ports](/docs/reference/ports/).
 
-### "setup window expired — restart the dockmesh service to start a fresh window"
+### "The setup code has expired" or "Setup is locked"
 
-**Cause:** the setup wizard accepts its final step for 30 minutes after the server starts.
+**Cause:** a setup code is valid for 2 hours, and it locks after 20 wrong attempts. After 5 wrong attempts from one address, that address waits 15 minutes.
 
-**Fix:** restart and finish the wizard within 30 minutes.
+**Fix:** create a new code on the server; the old one stops working. No restart is needed.
 
 ```bash
-sudo systemctl restart dockmesh
+sudo dockmesh setup new-code
 ```
 
 ### The sign-in page appears instead of the setup wizard
 
-**Cause:** the wizard at `/setup` is only active while the database has no admin account. `install.sh` sets `DOCKMESH_SETUP_FORCE=true` so the server waits for the wizard. Without that flag (for example after `dockmesh init`), the first start creates a user named `admin` with a random password and prints it once to the console. The log shows `bootstrap admin created, the password was printed to the console once`.
+**Cause:** the wizard at `/setup` opens only on an install with no user accounts that was never set up: no env file, no database and no data files (secrets, keys, stacks), or an env file with `DOCKMESH_SETUP_FORCE=true` (written by `install.sh` on macOS, and by Linux installs before 0.6). Every other install starts normally, even without accounts, so a configured server is never handed to whoever opens `/setup` first. The server does not create an account by itself. If there is none, the log shows `this installation has no user accounts and is not a new install`.
 
-**Fix:** find the password in the first lines of the server log, or set a new one (see the next entry).
+**Fix:** create an admin on the server, restart the service and sign in.
 
 ```bash
-sudo journalctl -u dockmesh | grep -A3 'Bootstrap admin created'
+sudo dockmesh admin create --username <name> --role admin
+sudo systemctl restart dockmesh
 ```
 
-If an admin already exists and `DOCKMESH_SETUP_FORCE=true` is still in the env file, the wizard stays closed and admins get the notice **Setup flag ignored**. Delete the line from the env file and restart. The wizard removes the flag itself after a successful run; if it couldn't, it reports `could not scrub setup flag`.
+If any user account exists and `DOCKMESH_SETUP_FORCE=true` is still in the env file, the wizard stays closed and admins get the notice **Setup flag ignored**. Delete the line from the env file and restart. The wizard removes the flag itself after a successful run; if it couldn't, it reports `could not scrub setup flag`.
 
 ### Forgot the admin password
 
@@ -98,6 +98,19 @@ sudo -u dockmesh dockmesh admin reset-password --user admin
 ```
 
 `--user` takes a username or user ID. `reset-password` signs out every session of that user but doesn't clear a lockout; run `admin unlock` as well if the account is locked. `sudo -u dockmesh dockmesh admin list-users` lists all accounts with role and 2FA state.
+
+### SSO users lost their roles and no admin can sign in
+
+**Cause:** a sign-in through an identity provider replaces the account's roles with the ones its groups give. When no group matches any more, for example a SAML provider that sends all groups in one value after an upgrade to 0.6, users get the provider's default role. Dockmesh keeps the last admin assignment, so one account stays admin; if that person can't sign in or the provider is down, no one can fix the mapping in the UI.
+
+**Fix:** create a local admin on the server, restart the service so the running server loads the new account's role, and sign in with it on the sign-in page. Local sign-in with username and password is always available next to the providers.
+
+```bash
+sudo -u dockmesh dockmesh admin create --username <name> --role admin
+sudo systemctl restart dockmesh
+```
+
+Then correct the provider under **Settings → Authentication** (for SAML, turn on **The identity provider sends all groups in one value** if your IdP does that). The SSO users get their mapped roles back at their next sign-in. See [Roles from groups](/docs/features/sso/#roles-from-groups).
 
 ### "This account is locked. Try again in 15 minutes."
 
@@ -196,6 +209,8 @@ docker pull <image>
 
 **Fix:** bring the agent back (see [The host shows offline](#the-host-shows-offline)), then deploy again.
 
+A scheduled backup of an agent host that isn't connected waits up to 5 minutes for the agent (its run log says so), then fails with `resolve host: agent offline (waited 5m0s)`. A backup you start by hand fails at once.
+
 ### "out of scope: none of your assignments allows this here"
 
 **Cause:** your roles allow deploying, but none of your assignments covers this stack on this host (HTTP 403). A plain `forbidden` means none of your roles includes the permission at all. Stacks created before 0.5.0 have no host until their first deploy, so users limited to some hosts can't deploy them.
@@ -235,11 +250,22 @@ docker pull <image>
 
 ### "... on remote hosts is not yet implemented"
 
-**Cause:** rolling updates and the resource cleanup preview and delete run on the server's own host only and return `rolling updates on remote hosts are not yet implemented` or `resource cleanup on remote hosts is not yet implemented` on agent hosts. Image update checks and vulnerability scans also cover the server's host only.
+**Cause:** rolling updates and the resource cleanup preview and delete run on the server's own host only and return `rolling updates on remote hosts are not yet implemented` or `resource cleanup on remote hosts is not yet implemented` on agent hosts. Image update checks also cover the server's host only.
 
 **Fix:** use a normal redeploy on agent hosts. See [Multi-host](/docs/features/multi-host/).
 
 ## Agents
+
+### The agent never starts: 203/EXEC
+
+**Cause:** `systemctl status dockmesh-agent` shows `status=203/EXEC` and the journal `Failed to locate executable /var/lib/dockmesh-agent/bin/dockmesh-agent: Permission denied`. SELinux is enforcing (`getenforce`) and the binary has the data directory's type `var_lib_t`, which systemd may not execute. Installers up to v0.5.x did not set the type.
+
+**Fix:** copy a new install command (**Hosts → Add host → New command**) and run it; the installer puts the binary in `/usr/local/bin`, where it gets the type `bin_t`. Check with:
+
+```bash
+ls -Z /usr/local/bin/dockmesh-agent   # ...:bin_t:...
+sudo ausearch -m avc -ts recent | grep dockmesh
+```
 
 ### The host shows offline
 
@@ -250,7 +276,7 @@ docker pull <image>
 ```bash
 sudo systemctl status dockmesh-agent
 sudo journalctl -u dockmesh-agent -n 100
-sudo DOCKMESH_DATA_DIR=/var/lib/dockmesh-agent dockmesh-agent status
+sudo dockmesh-agent status
 ```
 
 `dockmesh-agent status` prints whether the agent is enrolled, when its certificate expires (`EXPIRED`, or `expiring soon` within 14 days), the server URL it dials, and whether a TLS connection to that address can be opened. It skips certificate verification, so `reachability:  ok (tls handshake succeeded)` only proves that a TLS listener answers on that address.
@@ -272,13 +298,17 @@ sudo systemctl restart dockmesh
 
 To point an agent at a new address, edit `DOCKMESH_AGENT_URL` in `/etc/dockmesh-agent/agent.env` on the agent host and run `sudo systemctl restart dockmesh-agent`. That value wins over the URL saved at enrollment.
 
-### "the agent could not enroll" during the install command
+### `curl: (90)` when you run the install command
+
+**Cause:** the agent port answered with a different key than the one pinned in the command. Either the command reached another server (a proxy that terminates TLS, a wrong DNS answer), or the agent CA was rotated since you copied it. Copy a new command from **Hosts → Add host**; if it fails again, check that port 8443 reaches Dockmesh without TLS termination in between.
+
+### "This install command has expired or was already used" during the install command
 
 **Cause:** the installer prints this when the agent logs `enrollment failed`. Look at the error in the last log lines it prints:
 
 | Agent log error | Meaning |
 |---|---|
-| `enroll http 401: invalid or expired enrollment token` | The token expired (24 hours by default, `DOCKMESH_AGENT_ENROLL_TOKEN_TTL`), was already used, or was replaced by a newer one. Revoked hosts can't enroll at all. |
+| `enroll http 401: invalid or expired enrollment token` | The token expired (1 hour by default, `DOCKMESH_AGENT_ENROLL_TOKEN_TTL`), was already used, or was replaced by a newer one. Revoked hosts can't enroll at all. The agent exits with status 78 and systemd stops restarting it. |
 | `DOCKMESH_CA_FINGERPRINT is required to enroll over https` | The install command was copied incompletely or the agent was started by hand without it. |
 | `refusing to enroll over plain http` | The agent URL is `ws://`. Enrollment sends the token and the client key, so plain http needs `--insecure-enroll`, for isolated labs only. |
 | `x509: certificate signed by unknown authority` | Something between the agent and port 8443 presents its own certificate, usually a proxy or load balancer that terminates TLS. |
@@ -374,6 +404,12 @@ While testing, switch **Certificate authority** on the **Caddy** tab to **Let's 
 
 See [Backups](/docs/operations/backups/) for jobs, targets and restore modes.
 
+### A run shows "archive missing"
+
+**Cause:** the archive was moved or deleted on the target outside Dockmesh.
+
+**Fix:** put it back and click **Check again** on the run, or remove the run from the list. See [Missing archives](/docs/operations/backups/#missing-archives).
+
 ### A backup run fails because the target is unreachable
 
 **Cause:** the server (or, for jobs on agent hosts, the server reading from the agent) can't reach the target. The run's error names it, for example `sftp: ssh dial: ...`, `ssh handshake with <host> timed out`, `smb: dial: ...` or `smb: auth failed: ...`. A run whose transfer moves no data for 10 minutes fails with `target stalled`.
@@ -396,7 +432,7 @@ See [Backups](/docs/operations/backups/) for jobs, targets and restore modes.
 
 **Cause:** local targets may only write below the directories in the `backups.local_roots` setting, by default `/srv/backups` and `<data directory>/backups`.
 
-**Fix:** use a path below one of them. Changing the list is done with `PUT /api/v1/settings` and needs Settings & audit: Manage on everything (`system.upgrade` and `system.update`). If the server runs under the unit `dockmesh init` writes (`ProtectSystem=strict`), the path also has to be in `ReadWritePaths` in `/etc/systemd/system/dockmesh.service`.
+**Fix:** use a path below one of them. Changing the list is done with `PUT /api/v1/settings` and needs Settings & audit: Manage on everything (`system.upgrade` and `system.update`). The service may only write to the directories its unit lists in `ReadWritePaths`; until the unit is written again, a backup to a new directory fails with "read-only file system", and testing the target says so. Use **Allow writing** on the Backups page, which restarts Dockmesh with a rewritten unit, or run `sudo dockmesh system write-unit` and `sudo systemctl restart dockmesh`.
 
 ### "this job is already running"
 
@@ -413,7 +449,7 @@ See [Backups](/docs/operations/backups/) for jobs, targets and restore modes.
 | `volume <name> is used by running containers (...); stop them before replacing its contents` | **Replace** needs the volume unused. |
 | `this backup has no recorded checksum, so it can only be merged, not replace the volume's contents` | Older backups can only be restored with **Merge**. |
 | `not enough free space in the volume for a replace restore ...` | **Replace** keeps old and new contents side by side until the swap. |
-| `the agent on this host is too old to restore volumes; upgrade it from the Hosts page` | **Replace** onto an agent host needs an up-to-date agent. |
+| `a merge restore needs agent 0.5.0 or newer on this host …` / `a replace restore …` | Restores onto an agent host need agent 0.5.0 or newer. |
 | `another restore is in progress` | Only one restore may write a volume or stack at a time, and at most two run at once. |
 | `run has no restorable archive (failed, still running, or removed by retention)` | Pick another run. |
 | `archive does not match what the backup run wrote` / `backup archive failed verification, nothing was restored` | The archive on the target is damaged or was replaced. |
@@ -422,13 +458,26 @@ See [Backups](/docs/operations/backups/) for jobs, targets and restore modes.
 
 **Fix:** act on the message: stop the containers, choose **Merge**, free space, upgrade the agent, wait for the other restore, or pick a different run. Nothing was changed on the destination.
 
+### A stack doesn't start after a system restore with 0.5.x or older
+
+**Cause:** up to 0.5.x, a system restore created every directory with mode 0755 and gave every file the service account as owner. Data a container wrote as another user, for example a postgres data directory (uid 999, mode 0700), came back owned by `dockmesh`, so the container can't use it. The stacks directory and the git cache lost their restrictive modes. Since 0.6.0 a system restore keeps the modes and owners from the archive; archives written by 0.5.x restore correctly with 0.6.0.
+
+**Fix:** restore again with 0.6.0 or newer, or put the owners and modes back by hand. Look up the owner in the image or on the old server (`ls -ln`), then, for example:
+
+```bash
+sudo chown -R 999:999 /var/lib/dockmesh/stacks/<stack>/<data-dir>
+sudo chmod 700 /var/lib/dockmesh/stacks/<stack>/<data-dir>
+sudo chmod 750 /var/lib/dockmesh/stacks
+sudo chmod 700 /var/lib/dockmesh/data/git-cache
+```
+
 ## Upgrades
 
 See [Upgrade](/docs/operations/upgrade/) for the procedure.
 
 ### The bell says "Dockmesh vX.Y.Z available"
 
-**Cause:** the server checks GitHub for new stable releases every 2 hours and tells admins once per version (again after a server restart). Development builds always get the notice.
+**Cause:** the server checks GitHub for new stable releases every 2 hours and tells admins once per version; a restart doesn't repeat it. Development builds always get the notice.
 
 **Fix:** read the release notes, back up, and upgrade as described in [Upgrade](/docs/operations/upgrade/). **Settings → Updates** shows the current version, the release notes and the upgrade command. To stop the checks, for example on an air-gapped install, turn off **Automatic update checks** there.
 
@@ -459,7 +508,7 @@ sudo journalctl -u dockmesh -b | grep -i migrat
 
 ### Scans fail with "scanner not configured"
 
-**Cause:** the `grype` binary wasn't found when the server started (HTTP 503). The server log shows `scanner disabled — install grype to enable CVE scans`. `install.sh` installs Grype unless `DOCKMESH_NO_SCANNER=1` is set; a failed download shows up there as `grype install failed — CVE scanning disabled`. The Docker image built from the repository doesn't contain Grype.
+**Cause:** the `grype` binary wasn't found when the server started (HTTP 503). The server log shows `scanner disabled — install grype to enable CVE scans`. `install.sh` installs Grype unless `DOCKMESH_NO_SCANNER=1` is set; a failed download shows up there as `grype install failed — CVE scanning disabled`.
 
 **Fix:** install Grype where the service user finds it on `PATH`, or set `DOCKMESH_SCANNER_BINARY` to its full path, and restart Dockmesh. The binary is only looked up at startup.
 

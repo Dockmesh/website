@@ -1,7 +1,7 @@
 ---
 title: Introduction
 description: What Dockmesh is, what it manages, and what it deliberately leaves out.
-lastUpdated: 2026-11-03T09:41:58Z
+lastUpdated: 2026-12-03T17:01:36Z
 ---
 
 Dockmesh is a self-hosted manager for Docker hosts. One server gives you a web UI and a REST API for compose stacks, containers, images, volumes and networks on the machine it runs on, and on any number of remote hosts that run a small agent.
@@ -30,7 +30,7 @@ Each release archive contains all three. The web UI is compiled into `dockmesh`,
 ## Design choices
 
 - **Compose files on disk are the source of truth.** Each stack is a directory under the stacks root (`<stacks>/<name>/compose.yaml`, plus an optional `.env`). The database holds runtime state such as deployments, history, users and settings, not your stack definitions. You can keep the stacks directory in Git or edit it over SSH.
-- **No Kubernetes, no Swarm.** Dockmesh drives plain Docker engines through the Docker API and reconciles compose files itself. There is no cluster, no scheduler that places workloads for you and no overlay networking between hosts. Each stack is deployed to one host you choose.
+- **Docker engines first, Docker Swarm as a preview.** Dockmesh drives Docker engines through the Docker API and reconciles compose files itself; each stack runs on one host you choose. A Docker Swarm can be added as a cluster, and stacks can be deployed to it, updated, scaled and rolled back. Swarm support is a preview in 0.6: secrets, configs, networks, nodes and backups are not managed yet. See [Docker Swarm](/docs/features/swarm/). There is no Kubernetes support.
 - **SQLite only.** The server keeps its state in one SQLite file. There is no option to use Postgres or MySQL.
 - **Outbound agents.** Remote hosts dial the server; the server never connects to them.
 - **Not all compose features are supported.** Dockmesh reads compose files with the compose-spec library but creates containers itself, and some keys are ignored, for example `depends_on`, `devices`, `logging` and everything under `deploy` except `deploy.update_config` (used by rolling updates). [Stacks](/docs/concepts/stacks/) lists what is applied.

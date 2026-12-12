@@ -1,7 +1,7 @@
 ---
 title: Registries
 description: Store credentials for private image registries, limit them to hosts by tag, and how deploys on the server and on agents use them.
-lastUpdated: 2026-11-09T09:18:50Z
+lastUpdated: 2026-12-12T00:47:19Z
 ---
 
 Without credentials, Docker pulls anonymously, and private images fail with "pull access denied" or "unauthorized". **Settings → Registries** stores a username and password or token per registry; Dockmesh hands them to Docker when it pulls an image from that registry, on the server host and on agent hosts.
@@ -60,7 +60,7 @@ A deploy only pulls images that are missing on the host, unless the service sets
 
 ## Storage
 
-Passwords are encrypted with the server's secrets key (`secrets.age-key` in the data directory). If secrets encryption is turned off (`DOCKMESH_SECRETS_ENCRYPT_ENV=false`), they are stored without encryption. `dockmesh secrets rotate` and **Rotate key…** don't re-encrypt registry passwords, but the previous keys stay in `secrets.age-key.history`, so stored passwords remain readable after a rotation.
+Passwords are encrypted with the server's secrets key (`secrets.age-key` in the data directory). If secrets encryption is turned off (`DOCKMESH_SECRETS_ENCRYPT_ENV=false`), they are stored without encryption. `dockmesh secrets rotate` and **Rotate key…** re-encrypt them with the new key.
 
 Deleting a registry makes later pulls from it anonymous again. Images already on a host stay.
 

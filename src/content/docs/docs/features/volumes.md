@@ -1,7 +1,7 @@
 ---
 title: Volumes
 description: List and inspect Docker volumes, browse their files read-only, and create, remove or prune them.
-lastUpdated: 2026-11-09T11:30:28Z
+lastUpdated: 2026-12-03T17:01:36Z
 ---
 
 The **Volumes** tab on the **Resources** page lists the Docker volumes on the host selected in the host switcher, or on every host with **All hosts**. Bind mounts are not volumes and do not appear here; you see them on the container page under **Mounts**.
@@ -12,7 +12,7 @@ The summary row counts volumes (and how many come from stacks), orphaned volumes
 
 | Column | Shows |
 |---|---|
-| Name | Volume name, with the owning stack for volumes created by a Compose project and an **anon** tag for auto-named ones |
+| Name | Volume name, with the owning stack for volumes created by a Compose project or a Swarm stack (**Swarm stack**) and an **anon** tag for auto-named ones |
 | Driver | Usually `local` |
 | Mountpoint | Path on the host |
 | Used by | Number of containers that mount the volume, or **Orphan** |
@@ -31,7 +31,7 @@ Click a volume to open its page. **Overview** shows driver, mountpoint, scope, c
 
 ## Browsing files
 
-The **Files** tab shows the volume's content as a read-only file tree. Click a folder to open it, click a file to preview it. Text files up to 1 MiB are shown inline; of larger files only the first 1 MiB is shown, and binary files are not displayed. **Download** saves the content the preview loaded, so for files over 1 MiB you only get the first 1 MiB.
+The **Files** tab shows the volume's content as a read-only file tree. Click a folder to open it, click a file to preview it. Text files up to 1 MiB are shown inline; of larger files only the first 1 MiB is shown, and binary files are not displayed. **Download** saves the whole file, also files over 1 MiB and binary files. On an agent host this needs the agent version that ships with this server.
 
 You cannot upload, edit or delete files here. To change data in a volume, open a terminal in a container that mounts it, or use the container's **Files** tab (see [Containers](/docs/features/containers/)).
 
@@ -61,7 +61,7 @@ The volume pages have no restore action. Restore a volume or stack backup from *
 
 Creating and deleting act on the volume's host. **Prune anonymous** and **System cleanup…** act on the selected host; under **All hosts** they run on every reachable host in view, one after the other. An agent that is older than the server refuses these actions until you update it from the **Hosts** page.
 
-There is no undo. Take a backup of volumes whose data matters first; see [Backups](/docs/operations/backups/). Stack migration refuses stacks with named volumes; see [Migration and drain](/docs/features/migration-and-drain/).
+There is no undo. Take a backup of volumes whose data matters first; see [Backups](/docs/operations/backups/). Stack migration copies a stack's named volumes to the target host; see [Migration and drain](/docs/features/migration-and-drain/).
 
 ## Permissions
 

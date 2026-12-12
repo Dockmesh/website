@@ -1,7 +1,7 @@
 ---
 title: Notifications
 description: Notification channels for external services, the in-app notification feed and Activity page, and notices.
-lastUpdated: 2026-11-09T09:18:50Z
+lastUpdated: 2026-11-18T19:44:29Z
 ---
 
 Dockmesh has three separate ways of telling you something:
@@ -81,6 +81,6 @@ Notices are raised for conditions that need someone to act. Dockmesh raises one 
 
 Examples are legacy API tokens without an owner (see [API tokens](/docs/features/api-tokens/#legacy-tokens)), proxy sites that aren't served because of their upstream (see [Reverse proxy](/docs/features/reverse-proxy/#sites)) and agents too old to stream container events for alert rules (see [Alerts](/docs/features/alerts/#scope)).
 
-Notices are checked at startup and whenever the condition changes. The API is `GET /api/v1/notices` and `POST /api/v1/notices/{id}/dismiss`.
+Notices are checked at startup and whenever the condition changes. The API is `GET /api/v1/notices` and `POST /api/v1/notices/{id}/dismiss`. Dismissing is per signed-in user, so an API token can list notices but gets 403 when it tries to dismiss one.
 
 See also [Alerts](/docs/features/alerts/) and [Monitoring](/docs/features/monitoring/).
