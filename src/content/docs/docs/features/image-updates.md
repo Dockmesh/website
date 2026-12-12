@@ -1,7 +1,7 @@
 ---
 title: Image updates
 description: How Dockmesh detects newer images for containers on the server host, the Updates page, single and batch updates, and rollback.
-lastUpdated: 2026-11-10T14:18:45Z
+lastUpdated: 2026-11-21T22:04:06Z
 ---
 
 Dockmesh checks whether the images of running containers on the server host have a newer version in their registry. You can update one container or several at once, follow each update live, and roll back to the previous image.
@@ -45,6 +45,19 @@ The update keeps running if you close the page. It can be cancelled while it pul
 **Standalone containers** are recreated with their own configuration. Values the new image defines (environment, command, entrypoint, working directory, user, labels, healthcheck) come from the new image unless they were set on the container itself.
 
 There's no vulnerability scan gate before the swap. Containers started with `--rm` are refused, since stopping them would delete them.
+
+## Swarm task containers
+
+On a host that is a Docker Swarm node, the containers Swarm runs for a service's tasks (label `com.docker.swarm.service.id`) are never updated or recreated by Dockmesh. Replacing one would make Swarm start a new task while the replaced container stays behind outside Swarm. Update the service instead.
+
+- The update check skips them, so they are never marked **update** or listed under **Apps**.
+- The **Updates** page lists them under **Managed by Swarm** with the service name, and their container page has no **Updates** tab.
+- The services of a Dockmesh stack on a cluster are checked and updated on the cluster page instead ([Image updates of Swarm services](/docs/features/swarm/#image-updates-of-swarm-services)).
+- `POST /api/v1/containers/{id}/update` and `/rollback` answer `409` with code `swarm_managed`. `POST /api/v1/containers/updates` leaves them out and returns them under `skipped`; if every container is one, it answers `409` `swarm_managed`.
+- Restart is refused: Docker would bring the old container back up while Swarm already starts a replacement, so one extra copy would keep running. `POST /api/v1/containers/{id}/restart` answers `409` `swarm_managed` for them, and a bulk restart in the container list skips them and says how many.
+- Use **Replace task** instead, on the container page or in the row menu of the container list. It stops the task container, and Swarm starts a new task for the service. **Stop** does the same.
+
+Hosts that are not in a Swarm have no such containers, so nothing changes there.
 
 ## Roll back
 

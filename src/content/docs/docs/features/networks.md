@@ -1,7 +1,7 @@
 ---
 title: Networks
 description: List and inspect Docker networks, see which containers are attached, and create, remove or prune networks.
-lastUpdated: 2026-11-09T11:30:28Z
+lastUpdated: 2026-11-20T21:25:14Z
 ---
 
 The **Networks** tab on the **Resources** page lists the Docker networks on the host selected in the host switcher, or on every host with **All hosts**. Stacks create their own project networks on deploy (named `<stack>_<key>` unless the compose file sets a `name`), so you mostly use this tab to look things up. `/networks` redirects to this tab.
@@ -10,7 +10,7 @@ The **Networks** tab on the **Resources** page lists the Docker networks on the 
 
 | Column | Shows |
 |---|---|
-| Name | Network name, below it the stack it belongs to or the short ID |
+| Name | Network name, below it the stack it belongs to (**Swarm stack** for a stack deployed to a Swarm) or the short ID |
 | Driver / scope | For example `bridge` / `local` |
 | Subnet | From the IPAM configuration |
 | Flags | Internal, attachable |
@@ -31,7 +31,7 @@ The tabs:
 - **Containers**: attached containers with their IPv4, IPv6 and MAC addresses.
 - **IPAM**: subnets, gateways, IP ranges and auxiliary addresses.
 
-The **Topology** page in the sidebar draws the networks and containers of the server host as a graph, limited to what your access covers. Agent hosts are not included.
+The **Topology** page in the sidebar draws the networks and containers of one host as a graph, limited to what your access covers. It follows the host picker; with **All hosts** it has its own host picker. When a Docker Swarm cluster exists, the **Graph** picker also offers **Swarm cluster X**: the cluster's services and the overlay networks they attach to, with running and desired tasks per service, read through one of the cluster's managers. Ingress counts as a system network and is hidden unless **Show system networks** is on. The cluster graph needs Networks: View and Stacks: View on the cluster ([Docker Swarm clusters](/docs/features/multi-host/#docker-swarm-clusters)).
 
 ## Creating a network
 

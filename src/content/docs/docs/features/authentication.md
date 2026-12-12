@@ -1,14 +1,14 @@
 ---
 title: Authentication
 description: Local sign-in, password policy, lockout and rate limits, sessions, two-factor authentication, trusted proxies and invites in Dockmesh.
-lastUpdated: 2026-11-03T09:41:58Z
+lastUpdated: 2026-12-12T02:35:13Z
 ---
 
 Dockmesh has its own user accounts with passwords, and can also sign users in through [SSO providers](/docs/features/sso/). The instance-wide settings described here are under **Settings → Authentication** (needs Settings & audit: Manage on everything). Each user manages their own password, 2FA and sessions on the **My account** page, from the user menu at the bottom of the sidebar.
 
 ## Local sign-in
 
-Users sign in on `/login` with username and password. Passwords are hashed with argon2id (64 MiB memory, 3 iterations, 4 threads). The first admin account is created by the setup wizard, or with `dockmesh admin create`. See [dockmesh CLI](/docs/reference/dockmesh-cli/).
+Users sign in on `/login` with username and password. Passwords are hashed with argon2id (64 MiB memory, 3 iterations, 4 threads). The first admin account is created by the setup wizard, or with `dockmesh admin create`. See [Users](/docs/admin/users/) and [dockmesh CLI](/docs/reference/dockmesh-cli/).
 
 ## Password policy
 
@@ -16,12 +16,12 @@ Under **Local password policy**:
 
 | Setting | Default |
 |---|---|
-| **Minimum length** | 8 |
+| **Minimum length** | 12 (it can't be set lower) |
 | upper + lower, digit, symbol | off |
 | **Lockout · max attempts** | 5 (0 turns the lockout off) |
 | **Lockout · duration (min)** | 15 |
 
-The policy applies when a password is set or changed.
+The policy applies when a password is set or changed: in the setup wizard, when a user is created or accepts an invite, on a password change or reset, and in `dockmesh admin create` and `reset-password`. A password set under an older, shorter minimum keeps working until it is changed.
 
 ### Reset a password
 
@@ -31,14 +31,15 @@ An admin can set a new password for a user with **Reset password…** on the use
 
 After the configured number of failed sign-ins in a row, the account is locked for the configured time. Wrong passwords and wrong 2FA codes both count. Unlock an account early with **Unlock** on the user's **Sessions & 2FA** tab under **Users & roles**, or with `dockmesh admin unlock --user <name>`.
 
-Independent of that policy, Dockmesh limits failed attempts. The per-username counter of an existing account is stored with the account, survives a restart and is cleared by **Unlock** or `dockmesh admin unlock`. The per-address counters, and the counters for usernames that match no account, live in memory and a restart resets them.
+Independent of that policy, Dockmesh limits failed attempts. The per-username counter of an existing account is stored with the account: it and an account lock survive restarts and upgrades until **Unlock** or `dockmesh admin unlock` clears them. The per-address counters, and the counters for usernames that match no account, live in memory and a restart resets them.
 
 | Limit | Blocks for |
 |---|---|
 | 10 failed password or 2FA attempts for one username within 15 minutes | 15 minutes, that username |
 | 100 failed password sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 20 failed 2FA codes from one client address within 15 minutes | 15 minutes, that address |
-| 10 failed LDAP sign-ins per address and per username within 15 minutes | 15 minutes |
+| 10 failed LDAP sign-ins for one username within 15 minutes | 15 minutes, that username |
+| 100 failed LDAP sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 5 wrong codes when turning off your own 2FA within 15 minutes | 15 minutes |
 
 Unknown usernames are counted and answered the same way as existing ones, and take as long to reject as a wrong password. IPv6 clients are counted per `/64`.
@@ -62,9 +63,9 @@ When a peer that isn't trusted sends `X-Forwarded-For` or `X-Real-IP`, Dockmesh 
 
 Revoked and expired sessions are deleted after 30 days.
 
-The web UI refreshes its access token in the background. Each refresh token is single-use. Using one twice revokes the whole session, which protects against stolen refresh tokens. Browser tabs of the same Dockmesh share one refresh, so several open tabs don't sign you out, and a short network outage during a refresh keeps you signed in and retries. Every request checks that the session still exists and reads the user's current assignments, so revoking a session or changing access takes effect immediately.
+The web UI refreshes its access token in the background. Each refresh replaces the refresh token. For 30 seconds the replaced token gets the answer again, in case it got lost on the way. Using it after that, using an older one, or needing the repeat after more than three refreshes in a row revokes the whole session, which protects against stolen refresh tokens. Browser tabs of the same Dockmesh share one refresh, so several open tabs don't sign you out, and after a network outage the page retries. If the outage hits a refresh the server has already answered and lasts longer than about 20 seconds, you may have to sign in again. Every request checks that the session still exists and reads the user's current assignments, so revoking a session or changing access takes effect immediately.
 
-Under **Sessions** on the **My account** page you see your sessions with browser, IP and last activity, and can revoke any of them. Changing your own password revokes your other sessions. An admin password reset revokes all of the user's sessions. The **Sign out everywhere** button on the **My account** page is disabled; use `POST /api/v1/sessions/revoke-all` instead.
+Under **Sessions** on the **My account** page you see your sessions with browser, IP and last activity, and can revoke any of them. Changing your own password revokes your other sessions. An admin password reset revokes all of the user's sessions. **Sign out everywhere** on the **My account** page ends all of your sessions, this one included, after a confirmation (`POST /api/v1/sessions/revoke-all`).
 
 Admins see another user's sessions on that user's **Sessions & 2FA** tab under **Users & roles** and can end one or all of them. See [Permissions](/docs/concepts/permissions/#scopes) for who may.
 
