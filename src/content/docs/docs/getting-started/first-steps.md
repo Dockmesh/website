@@ -1,10 +1,10 @@
 ---
 title: First steps
 description: Sign in, find your way around, deploy a first stack, look at its containers and logs, invite a user, add a host and set up a backup.
-lastUpdated: 2026-11-03T09:41:58Z
+lastUpdated: 2026-12-03T17:01:36Z
 ---
 
-This page walks through a fresh install from first sign-in to a backed-up stack. It assumes the server is running on `http://<host>:8080` (see [Installation](/docs/getting-started/installation/)).
+This page walks through a fresh install from first sign-in to a backed-up stack. It assumes the server is running on `https://<host>:8080` (see [Installation](/docs/getting-started/installation/)).
 
 ## Sign in
 
@@ -12,9 +12,9 @@ How you get the first admin account depends on how you installed:
 
 | Install method | First admin |
 |---|---|
-| Installer script | You created it in the setup wizard at `/setup`. Its last step shows the **Login URL** and your username. |
-| `dockmesh init` | `init` printed the username and, if you left the password empty, the generated password. |
-| From source or in Docker | The server created `admin` on first start and printed the password once, after the line `Bootstrap admin created`: in the terminal you started `./dockmesh` from, or in `docker compose logs dockmesh`. |
+| Installer script | You created it in the setup wizard at `/setup`. It takes you to the sign-in page at the base URL when it is done. |
+| Setup file (`DOCKMESH_SETUP_FILE`, `setup apply`, `init`) | The admin named in the file; `init --yes` wrote the generated password to the file it names (`/root/dockmesh-admin-password` by default). |
+| From source | You created it with `./dockmesh admin create --username <name> --role admin` before the first start, or in the setup wizard at `/setup`. |
 
 If you lose the admin password, reset it on the server:
 
@@ -88,18 +88,18 @@ See [Containers](/docs/features/containers/).
 2. Optionally enter email addresses (one link each), pick a **Role**, choose what the role applies **On** (everything, a host, a host tag or a stack) and how long the link stays valid (1, 3 or 7 days).
 3. Click **Create invite links** and send each link to its recipient yourself. Dockmesh does not email them; the links are shown once.
 
-The recipient opens the link, picks a username and a password that meets the password policy (at least 8 characters by default) and is signed in with the role you chose. Links are single-use.
+The recipient opens the link, picks a username and a password that meets the password policy (at least 12 characters; an admin can raise the minimum) and is signed in with the role you chose. Links are single-use.
 
 The built-in roles are **Admin**, **Host Admin**, **Deployer**, **Operator** and **Viewer**; you can also create your own and give a user several assignments. See [Permissions](/docs/concepts/permissions/). For single sign-on instead of local accounts, see [SSO](/docs/features/sso/).
 
 ## Add a remote host
 
-A remote host runs `dockmesh-agent`, which connects out to the server on port 8443. Before you add one, check under **Settings** → **General** that the **Base URL** and **Agent public URL** point at an address the remote host can reach; [Multi-host](/docs/features/multi-host/) explains the settings.
+A remote host runs `dockmesh-agent`, which connects out to the server on port 8443. Before you add one, check under **Settings** → **General** that the **Agent public URL** points at an address the remote host can reach; [Multi-host](/docs/features/multi-host/) explains the settings.
 
 1. Open **Hosts** and click **Add host**.
-2. Enter a **Hostname** and optional tags, then click **Generate install command**.
-3. Run the displayed `curl -fsSL '<server>/install/agent.sh?token=...&ca=...' | sudo bash` command on the remote host as root. The token is shown only once.
-4. The dialog waits until the agent connects and then shows the host as online.
+2. Enter a **Name** and tags if you want them, then click **Create install command**.
+3. Run the displayed `curl -fsSLk --pinnedpubkey '...' https://<server>:8443/install/agent.sh | sudo bash -s -- --token ...` command on the remote host as root. The token can be used once and is valid for 1 hour.
+4. When the agent has connected, click **Set up host** and confirm the stacks directory. Until then the host shows **Waiting for setup** and you can't deploy to it.
 
 The agent installer needs Linux with systemd on an `amd64` or `arm64` host; it picks the matching agent binary and checks it against the checksum the server put into the script. It installs Docker from get.docker.com if Docker is missing (`--skip-docker` turns that off). Some features work on the local host only; [Multi-host](/docs/features/multi-host/) lists them.
 

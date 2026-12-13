@@ -1,12 +1,12 @@
 ---
 title: Architecture
 description: The pieces that make up a Dockmesh installation, where each kind of state lives, and how a request or deploy travels through the system.
-lastUpdated: 2026-11-09T11:08:56Z
+lastUpdated: 2026-12-03T17:01:36Z
 ---
 
 Dockmesh is one server binary, `dockmesh`. It serves the web UI and the REST API, talks to the Docker engine on its own machine, and accepts connections from agents on other machines. Two helpers are optional and run outside the binary: the Caddy reverse proxy (as a Docker container) and the Grype vulnerability scanner (as a subprocess).
 
-![Diagram: the browser and dmctl reach the dockmesh server over HTTP on port 8080; the server drives the local Docker engine, runs grype and configures the dockmesh-proxy container through the Caddy admin API; agents on other hosts dial out to the server over a mutual-TLS WebSocket on port 8443.](../assets/architecture.svg)
+![Diagram: the browser and dmctl reach the dockmesh server over HTTPS on port 8080; the server drives the local Docker engine, runs grype and configures the dockmesh-proxy container through the Caddy admin API; agents on other hosts dial out to the server over a mutual-TLS WebSocket on port 8443.](../assets/architecture.svg)
 
 ## Components
 
@@ -14,11 +14,11 @@ Dockmesh is one server binary, `dockmesh`. It serves the web UI and the REST API
 |---|---|---|
 | `dockmesh` server | Go binary with the SvelteKit UI embedded | Listens on `DOCKMESH_HTTP_ADDR` (default `:8080`) for the UI and API, and on `DOCKMESH_AGENT_LISTEN` (default `:8443`) for agents. |
 | Web UI | Single-page app served by the server | Fetches everything from `/api/v1`. There is no separate frontend server. |
-| SQLite database | `modernc.org/sqlite`, file at `DOCKMESH_DB_PATH` (default `./data/dockmesh.db`) | The only supported database. |
+| SQLite database | `modernc.org/sqlite`, file at `DOCKMESH_DB_PATH` (default `<data root>/data/dockmesh.db`) | The only supported database. |
 | Local Docker engine | Reached through the Docker SDK | Connection settings come from the standard Docker environment (`DOCKER_HOST` etc.), usually the local socket. Dockmesh never shells out to the `docker` CLI. |
 | `dockmesh-agent` | Small binary on each remote host | Dials out to the server over a mutual-TLS WebSocket and runs Docker operations locally on the server's behalf. See [Hosts and agents](/docs/concepts/hosts-and-agents/). |
 | Reverse proxy | Docker container `dockmesh-proxy` running a pinned, tested `caddy` image (or `DOCKMESH_PROXY_IMAGE`) | Only exists when the proxy is enabled (`DOCKMESH_PROXY_ENABLED=true` or the `proxy_enabled` setting). Dockmesh configures it over Caddy's admin API on a private Unix socket. See [Reverse proxy](/docs/features/reverse-proxy/). |
-| Vulnerability scanner | External `grype` binary, run as a subprocess | `scripts/install.sh` installs it unless `DOCKMESH_NO_SCANNER=1`. The Dockerfile in the repository does not include it. Binary path: `DOCKMESH_SCANNER_BINARY` (default `grype`). See [Vulnerability scanning](/docs/features/vulnerability-scanning/). |
+| Vulnerability scanner | External `grype` binary, run as a subprocess | `scripts/install.sh` installs it unless `DOCKMESH_NO_SCANNER=1`. Binary path: `DOCKMESH_SCANNER_BINARY` (default `grype`). See [Vulnerability scanning](/docs/features/vulnerability-scanning/). |
 | `dmctl` | Command-line client | Talks to the same REST API with an API token or a username and password. See [dmctl](/docs/reference/dmctl/). |
 
 Caddy and Grype are not compiled into Dockmesh. If the proxy is off and Grype is not installed, the server runs fine without them; only those features are unavailable.
@@ -30,7 +30,7 @@ Dockmesh splits state between the filesystem and the database on purpose.
 **On the filesystem (source of truth for what runs):**
 
 - Stack definitions: `<stacks root>/<name>/compose.yaml`, the stack's `.env` or encrypted `.env.age`, optional `compose.<env>.yaml` override files and `.dockmesh.meta.json`. The stacks root is `DOCKMESH_STACKS_ROOT` (default `./stacks`). See [Stacks](/docs/concepts/stacks/).
-- The data directory, which is the directory containing the database file. It holds the internal CA and server certificate for agents and the git-source cache (`git-cache/`). The JWT secret (`secrets.env`, `DOCKMESH_SECRETS_PATH`) and the age key used to encrypt stack secrets (`secrets.age-key`, `DOCKMESH_SECRETS_KEY_PATH`) are in `./data` by default too, but their paths do not follow `DOCKMESH_DB_PATH`. A local backup target without a path writes to `backups/` in the data directory (see [Backups](/docs/operations/backups/)).
+- The data directory, which is the directory containing the database file. It holds the internal CA and server certificate for agents and the git-source cache (`git-cache/`). The JWT secret (`secrets.env`, `DOCKMESH_SECRETS_PATH`) and the age key used to encrypt stack secrets (`secrets.age-key`, `DOCKMESH_SECRETS_KEY_PATH`) are in `<data root>/data` by default too. With only `DOCKMESH_DB_PATH` set, the data root is the parent of the database's `data/` directory, or the database's own directory otherwise. In that case these files can end up in a `data/` subfolder next to the database. A local backup target without a path writes to `backups/` in the data directory (see [Backups](/docs/operations/backups/)).
 
 **In SQLite (runtime and management state):**
 
@@ -63,8 +63,8 @@ The deploy runs inside the HTTP request. The details of what reconcile does, inc
 
 | Port | Listener | Who connects |
 |---|---|---|
-| `8080/tcp` | UI, REST API, WebSockets, `/metrics`, agent install script and binaries (`/install/`) | Browsers, `dmctl`, hosts running the agent installer |
-| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`) and agent upgrade downloads | Agents only |
+| `8080/tcp` | UI, REST API, WebSockets, `/metrics`; until 0.7.0 `/install/` for install commands created before 0.6 | Browsers, `dmctl` |
+| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`), agent installer and upgrade downloads | Agents only |
 | `80/tcp`, `443/tcp` | Caddy in `dockmesh-proxy` (host network) | Your users, only when the proxy is enabled |
 
-The `8080` listener speaks plain HTTP. Put TLS in front of it with a reverse proxy, or use the managed proxy. See [Ports](/docs/reference/ports/) and [Security hardening](/docs/operations/hardening/).
+New installs serve HTTPS on port 8080. See [Ports](/docs/reference/ports/) and [Security hardening](/docs/operations/hardening/).

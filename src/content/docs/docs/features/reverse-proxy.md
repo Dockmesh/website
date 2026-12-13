@@ -1,7 +1,7 @@
 ---
 title: Reverse proxy
-description: The optional Caddy container Dockmesh manages on the server host, how to turn it on, sites, site options, Caddyfile import, Caddy versions and certificates.
-lastUpdated: 2026-11-09T11:08:56Z
+description: The optional Caddy container Dockmesh manages on the server host, how to turn it on, sites, site options, path routes, upstream TLS, Caddyfile import, Caddy versions and certificates.
+lastUpdated: 2026-11-15T17:32:44Z
 ---
 
 Dockmesh can run a Caddy reverse proxy for you. It isn't built into the binary: when the proxy is enabled, Dockmesh runs Caddy as a Docker container on the server host and configures it through Caddy's admin API. Caddy serves your sites over HTTPS with certificates it obtains itself (see [TLS modes](#tls-modes)). The proxy is off by default. If you already run Traefik, nginx or another proxy, keep it off.
@@ -20,7 +20,7 @@ Everything below happens on **Reverse proxy** in the sidebar, which has the tabs
 | Volumes | `dockmesh-caddy-data` (certificates), `dockmesh-caddy-config` (config) |
 | Labels | `dockmesh.managed=true`, `dockmesh.component=proxy` |
 
-Ports 80 and 443 must be free on the server host. The admin API has no authentication; it only answers on loopback and refuses requests from browsers on other sites. Any process on the server host can still reconfigure Caddy, so don't run untrusted workloads with host networking on the same machine.
+Ports 80 and 443 must be free on the server host. The admin API has no authentication of its own: only processes that can enter the socket directory (Dockmesh and root) can reach it, and it refuses requests from browsers. Anyone who can start containers on the server host (members of `docker`, users who may deploy stacks there) can bind-mount the directory and reach it too; see [Security hardening](/docs/operations/hardening/). If moving an older proxy container to the socket fails, that container keeps its admin API on `127.0.0.1:2019` and admins get a notice; while it shows, any process on the host can reconfigure Caddy.
 
 Caddy starts from the last config Dockmesh pushed (`caddy run --resume`), so a container that restarts on its own keeps serving its sites. Dockmesh also compares Caddy's running config with the saved sites every 30 seconds and pushes them again if they differ. On a server start the container is kept when it still matches the expected image and settings; otherwise it is replaced.
 
@@ -73,11 +73,11 @@ The **Options** tab of a site edits its options in six groups. Every option star
 
 | Group | Options |
 |---|---|
-| **Routing** | **More upstreams** (requests are shared with the site's destination), **Load balancing** (**Random (Caddy default)**, **Round robin**, **Fewest connections**, **First available**, **Same client, same upstream**), **Health check path**, **Redirect www.&lt;host&gt;** |
+| **Routing** | **More upstreams** (requests are shared with the site's destination), **Load balancing** (**Random (Caddy default)**, **Round robin**, **Fewest connections**, **First available**, **Same client, same upstream**), **Health check path**, **Redirect www.&lt;host&gt;**, [upstream TLS](#upstream-tls), **Requests that match no path** (proxy to the backend, redirect, or respond 404; see [Path routes](#path-routes)) |
 | **HTTPS** | **Also serve plain HTTP** instead of redirecting, HSTS (one year) |
 | **Performance** | **Stream responses** (for server-sent events and live logs), **Buffer uploads** (up to 4 MiB per request; off streams uploads through), **Connect timeout**, **Read timeout**, **Write timeout** (durations like `30s` or `1h`, up to `168h`), **Largest upload**, **Keep streams on reload** (WebSockets stay open this long after a config change), **Compress responses** (zstd or gzip) |
 | **Access** | **Password protection** (basic auth users), **IP addresses** (**Everyone**, **Only the addresses below**, **Everyone except the addresses below**), **Ask an auth service first** (forward auth, for example Authelia or Authentik, with headers copied from its answer) |
-| **Headers** | **Security headers** (nosniff, SAMEORIGIN frames, strict referrer policy), headers set on or removed from requests to the upstream and responses to visitors |
+| **Headers** | **Security headers** (nosniff, SAMEORIGIN frames, strict referrer policy), **Send X-Forwarded-Port**, headers set on or removed from requests to the upstream and responses to visitors |
 | **Logs** | **Access log**: one line per request in `docker logs dockmesh-proxy` |
 
 Values can't contain Caddy placeholders (`{…}`), and you can't add raw Caddy directives.
@@ -92,7 +92,49 @@ Users who can view but not edit the proxy see every header value as `********` a
 
 Write-only keeps values out of the UI and the API. It doesn't protect them from someone who can edit the proxy and points another site, such as the auth service's own site, at a server they control.
 
-Changing a site writes a `proxy.route_update` audit entry that lists what changed (`upstream`, `tls_mode`, `enabled`, `options.<group>`), never the values.
+Changing a site writes a `proxy.route_update` audit entry that lists what changed (`upstream`, `tls_mode`, `enabled`, `options.<group>`, `paths`), never the values.
+
+### Upstream TLS
+
+By default Caddy talks plain HTTP to the site's backend. **Use HTTPS to the backend** (Options › Routing) turns on TLS for backends that only speak HTTPS, such as a port 443 address:
+
+| Setting | What it does |
+|---|---|
+| **Server name (SNI)** | The name sent in the TLS handshake and checked against the backend's certificate. A host name, no scheme or port |
+| **Host header** | **Keep the visitor's host** (default) or **Use the backend's host**, for backends that serve several sites by name |
+| **Certificate check** | **Trust public CAs** (default), **Trust this CA certificate** (paste one or more PEM certificates, up to 64 KB; a private key is refused and only the certificates are stored), or **Don't check the certificate** |
+
+**Don't check the certificate** lets anyone between the proxy and the backend read and change the traffic; use your own CA certificate instead if you can. A site where the site or one of its paths uses it shows **TLS not verified** in the site list, and creating the site or any change to it that leaves the setting on writes a `proxy.route_tls_unverified` audit entry.
+
+### X-Forwarded-Port
+
+Caddy sends `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` to the backend on its own, but not the port. **Send X-Forwarded-Port** (Options › Headers, off by default) adds it with the port of the listener that took the request: `443` for HTTPS and `80` for plain HTTP. It applies to the site's backend and to every proxy path. When it's off, an `X-Forwarded-Port` sent by the visitor reaches the backend unchanged; remove it under request headers if the backend trusts it. Behind a port mapping or a CDN the port can differ from the one the visitor used; set a request header named `X-Forwarded-Port` on the site or on a path to send your own value.
+
+## Path routes
+
+The **Paths** tab of a site sends parts of it to other backends, redirects them or blocks them. A typical case is an app behind one domain whose parts need different backends, caching or timeouts, for example Oracle APEX with `/ords` and `/i`.
+
+Each path route has:
+
+| Field | Values |
+|---|---|
+| **Match** | **Prefix** `/ords` matches `/ords` and everything below it (`/ords/x`), never `/ordsfoo`. **Exact** `/health` matches only that path. Paths are compared without case; a trailing `/` is dropped |
+| **Action** | **Proxy**, **Redirect** (an absolute path or an http(s) URL, code 301, 302, 307 or 308) or **Respond** (404 or 403) |
+| **Backend** (Proxy) | **Same as the site**, with the site's upstreams, load balancing and upstream TLS, or **Other backend**: its own `host:port` addresses, load balancing, health check and [upstream TLS](#upstream-tls) |
+| **Strip prefix** (Proxy, prefix only) | Removes exactly the prefix before passing the request on: `/ords/x` reaches the backend as `/x`, `/ords` as `/` |
+| **Request and response headers** (Proxy) | Applied after the site's headers. On the same name the path's value wins, also over the site's security headers and HSTS, and a header the path removes is removed even if the site sets it. The tab marks a response header that replaces one of the site's |
+| **Timeouts and streaming** (Proxy) | Connect, read and write timeout, stream responses, buffer uploads, keep streams on reload. Empty fields keep the site's values |
+
+- **Order:** paths are sorted automatically, exact paths first, then longer prefixes before shorter ones, so no path can hide another. The table shows that order.
+- **Fallback:** the last row, **everything else**, handles requests that match no path: proxy to the site's backend (default), redirect, or respond 404. It is the same setting as Options › Routing › **Requests that match no path**.
+- **Access rules come first:** the site's IP filter, password protection, forward auth, compression and upload limit apply to every path. A path can't bypass them.
+- **Limits:** up to 50 paths per site. A path starts with `/`, is not `/` alone (that is the fallback), and can't contain `*`, `[`, `]`, `\`, `{` or `}`, spaces, `#`, `?`, control characters, `.` or `..` segments or a `%` without two hex digits after it. It can't start with `//` and has at most 256 characters.
+- **Secrets:** request headers on a path can be **Secret** like the site's; they are matched by the path and header name, and need to be entered again when the path gets a backend address it didn't have. The site's own secret request headers are sent only to paths that use the site's backend; paths with another backend don't get them. Turning off HTTPS or the certificate check on a path's backend keeps its secrets, which then cross the network unprotected.
+- **Respond is not access control:** a 403 on a path blocks that path at the proxy, but a backend may serve the same content under another form of the path, for example with a trailing `/` after an exact path. Protect content with the site's access rules.
+
+A site without paths gets exactly the Caddy config it had before path routes existed. **Save paths** sends the whole list, and **Reset** drops unsaved changes. If Caddy refuses the result, nothing is saved and the tab says "Caddy rejected the configuration. Nothing was changed." Users without `proxy.update` see the paths read-only, with header values hidden.
+
+Over the API the paths are the `paths` list of `POST /api/v1/proxy/routes` and `PUT /api/v1/proxy/routes/{id}`. A `PUT` without `paths` keeps the stored ones, `[]` removes all. Errors name the field as `paths[<i>].<field>`, `i` being the position in the sorted list.
 
 Over the API the options are the `options` object of `POST /api/v1/proxy/routes` and `PUT /api/v1/proxy/routes/{id}`. An empty object keeps Caddy's defaults. A `PUT` without `options` keeps the stored ones, a `PUT` with `options` replaces them. `GET /api/v1/proxy/routes/{id}/config` returns the generated Caddy config of one site.
 
@@ -127,7 +169,7 @@ The API is `POST /api/v1/proxy/import` with `{"caddyfile": "…", "dry_run": tru
 
 The **Caddy** tab shows which Caddy version runs and the versions tested with your Dockmesh release, each pinned by digest. **Switch** replaces the container with the chosen version; sites are briefly unavailable. If Caddy doesn't come up with the current config, Dockmesh starts the previous version again and reports the switch as failed. **Go back** returns to the version before the last switch, whose image is kept until the next switch. The proxy has to be running to switch.
 
-Without a chosen version, the proxy follows the default of each Dockmesh release. When a newer default is available, the page header shows "*version* recommended", and the version also appears on the **Updates** page (see [Image updates](/docs/features/image-updates/)).
+Without a chosen version, the proxy follows the default of each Dockmesh release: on the first start after an upgrade that changes the default, the container is replaced with the new version and sites are briefly unavailable. A chosen version that the new release no longer ships falls back to the default as well. When a newer default is available, the page header shows "*version* recommended", and the version also appears on the **Updates** page (see [Image updates](/docs/features/image-updates/)).
 
 With `DOCKMESH_PROXY_IMAGE` set in the server environment, Dockmesh runs that image and the version can't be changed here.
 
@@ -166,7 +208,7 @@ Expiring certificates also show up elsewhere:
 
 The **Activity** tab merges certificate events (obtained, renewed, failed) from Caddy's log with the sites created in the last 7 days. Certificate events are kept in memory, the last 200 since Caddy started; for the full log run `docker logs dockmesh-proxy`.
 
-The site page shows requests, p95 latency and 5xx errors when Caddy reports them. The config Dockmesh pushes doesn't turn on Caddy's HTTP metrics, so these figures usually stay empty.
+The site page shows requests, p95 latency and 5xx errors for the site, from Caddy's per-host HTTP metrics, which Dockmesh turns on in the config it pushes. The figures start when the site gets traffic.
 
 ## Using your own proxy instead
 

@@ -1,7 +1,7 @@
 ---
 title: REST API
 description: How to authenticate against the Dockmesh REST API, pick a host, follow operations, open WebSocket streams, read errors and stay within the rate limits.
-lastUpdated: 2026-11-03T11:10:16Z
+lastUpdated: 2026-12-12T02:35:13Z
 ---
 
 The web UI is a client of the same REST API you can call yourself. Everything is JSON over HTTP under `/api/v1` on the server's HTTP port (8080 by default). This page covers the parts that apply to every endpoint. For the endpoints themselves, use the OpenAPI spec the server ships.
@@ -58,7 +58,7 @@ curl -s -X POST https://dockmesh.example.com/api/v1/auth/logout \
   -H 'Content-Type: application/json' -d '{"refresh_token":"..."}'
 ```
 
-A sign-in starts a session. Refresh returns a new token pair; always store both. Presenting a refresh token that was already used counts as theft and ends the whole session (`401`, code `token_reuse_detected`), so never refresh the same token from two processes. With the defaults on **Settings → Authentication**, a session ends after 60 minutes without a refresh, and each refresh extends it to 24 hours from then, so a client that keeps refreshing stays signed in. A user has at most 20 active sessions by default. Logout returns `204`.
+A sign-in starts a session. Refresh returns a new token pair; always store both. If the answer gets lost, repeat the request within 30 seconds: you get a refresh token for the same rotation. Presenting a used refresh token later counts as theft and ends the whole session (`401`, code `token_reuse_detected`), so never refresh the same token from two processes. With the defaults on **Settings → Authentication**, a session ends after 60 minutes without a refresh, and each refresh extends it to 24 hours from then, so a client that keeps refreshing stays signed in. A user has at most 20 active sessions by default. Logout returns `204`.
 
 `GET /api/v1/sessions` lists your own sessions, `DELETE /api/v1/sessions/{family_id}` ends one and `POST /api/v1/sessions/revoke-all` ends all of them.
 
@@ -169,7 +169,8 @@ Some responses differ:
 | Account locked by the lockout policy | `423` | JSON, with `Retry-After` |
 | Too many attempts | `429` | JSON, with `Retry-After` |
 | Refresh token from before a security update | `401` | `{"error":"…","code":"session_outdated"}` |
-| Server still in setup mode | `503` | `{"error":"…","setup_url":"/setup"}` |
+| Server in setup mode, no setup session | `401` | `{"error":"setup code required","setup_url":"/setup"}` |
+| Server in setup mode, with a setup session | `503` | `{"error":"…","setup_url":"/setup"}` |
 | API token checks overloaded | `503` | plain text, `Retry-After: 1` |
 | Unknown path under `/api/` | `404` | plain text |
 
@@ -183,7 +184,7 @@ There is no general rate limit. These limits count failed attempts; a successful
 | Password and two-factor sign-in, per account | 10 failures in 15 minutes, then blocked for 15 minutes | `429` |
 | Lockout policy, per account | 5 wrong passwords or 2FA codes in a row lock the account for 15 minutes; both numbers are set on **Settings → Authentication** (0 turns the lockout off) | `423` |
 | `POST /auth/mfa`, per client address | 20 failures in 15 minutes | `429` |
-| LDAP sign-in | 10 failures per address and 10 per account in 15 minutes | `429` |
+| LDAP sign-in | 100 failures per address and 10 per account in 15 minutes | `429` |
 | Invite acceptance | 10 failures per address and 5 per invite in 15 minutes | `429` |
 | `POST /auth/refresh`, per client address | 300 failures in 5 minutes | `429` |
 | Disabling your own MFA (`DELETE /api/v1/mfa`) | 5 wrong codes in 15 minutes | `429` |
@@ -194,7 +195,18 @@ The client address is the TCP peer unless the peer is a trusted proxy: only then
 
 ## Public endpoints
 
-These need no token: `GET /api/v1/health`, `GET /healthz/live`, `GET /healthz/ready` (503 while shutting down or when the database does not answer), the OpenAPI paths above, the sign-in routes under `/api/v1/auth/` (login, MFA, refresh, logout, SSO), `/api/v1/setup/*` during setup, `POST /api/v1/agents/enroll` (always `410 Gone`, agents enroll on port 8443), `/api/v1/invite/{token}`, `POST /api/v1/stacks/{name}/git/webhook` (checked with the webhook secret, see [Git sources](/docs/features/git-sources/#push-webhook)), and `/install/agent.sh` and `/install/{name}`. The agent listener (port 8443) accepts enrollment at `/enroll` without a client certificate. `/metrics` is public only with `DOCKMESH_METRICS_AUTH=false`; otherwise it needs a token with `metrics.view`. See [Monitoring](/docs/features/monitoring/).
+These need no token: `GET /api/v1/health`, `GET /healthz/live`, `GET /healthz/ready` (503 while shutting down or when the database does not answer), the OpenAPI paths above, the sign-in routes under `/api/v1/auth/` (login, MFA, refresh, logout, SSO), `GET /api/v1/setup/status` and `POST /api/v1/setup/code` during setup (the other `/api/v1/setup/*` routes need the setup session cookie `POST /api/v1/setup/code` sets), `/api/v1/invite/{token}`, `POST /api/v1/stacks/{name}/git/webhook` (checked with the webhook secret, see [Git sources](/docs/features/git-sources/#push-webhook)), and `/install/agent.sh` and `/install/{name}`. The agent listener (port 8443) accepts enrollment at `/enroll` and serves `/install/agent.sh` and the agent binaries under `/install/` without a client certificate, limited per IP address. `/metrics` is public only with `DOCKMESH_METRICS_AUTH=false`; otherwise it needs a token with `metrics.view`. See [Monitoring](/docs/features/monitoring/).
+
+## Breaking API changes
+
+Changes that break clients written against an earlier release. The release notes list them as well.
+
+| Release | Change |
+|---|---|
+| 0.5.0 | `GET /api/v1/roles/permissions` was removed. Roles are built from areas with levels and extras; `GET /api/v1/roles/catalog` lists the areas, their levels and the extras. |
+| 0.5.0 | `POST /api/v1/roles` and `PUT /api/v1/roles/{name}` take `levels` and `extras` instead of `permissions` and `scopes`; roles in responses carry levels and extras instead of permissions. |
+| 0.5.0 | `GET /api/v1/roles/{name}` returns `{"role": …, "assignments": […]}` instead of the bare role. |
+| 0.5.0 | `GET /api/v1/containers/{id}/metrics` and `GET /api/v1/hosts/{id}/stats/containers` return an object with `host_id`, `history` and the samples instead of a bare array; `cpu_percent` is 0-100 of the host, `cpu_percent_core` keeps the per-core value. |
 
 ## dmctl
 

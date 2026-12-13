@@ -13,6 +13,14 @@
           "path": "getting-started/installation.md"
         },
         {
+          "title": "Set up the server",
+          "path": "install/setup.md"
+        },
+        {
+          "title": "Supported systems",
+          "path": "getting-started/supported-systems.md"
+        },
+        {
           "title": "First steps",
           "path": "getting-started/first-steps.md"
         }
@@ -87,6 +95,10 @@
           "path": "features/multi-host.md"
         },
         {
+          "title": "Docker Swarm",
+          "path": "features/swarm.md"
+        },
+        {
           "title": "Migration and drain",
           "path": "features/migration-and-drain.md"
         },
@@ -113,6 +125,10 @@
         {
           "title": "Audit log",
           "path": "features/audit-log.md"
+        },
+        {
+          "title": "Users",
+          "path": "admin/users.md"
         },
         {
           "title": "Authentication",
@@ -150,6 +166,10 @@
         {
           "title": "Upgrade",
           "path": "operations/upgrade.md"
+        },
+        {
+          "title": "Verify a release",
+          "path": "operations/verify-release.md"
         },
         {
           "title": "Uninstall",

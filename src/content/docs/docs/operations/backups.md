@@ -1,7 +1,7 @@
 ---
 title: Backups and restore
 description: Back up volumes, stacks and the Dockmesh server itself to local disk, S3, SFTP, SMB or WebDAV, and restore them.
-lastUpdated: 2026-11-09T09:39:13Z
+lastUpdated: 2026-12-12T01:57:46Z
 ---
 
 Dockmesh runs backup jobs on a cron schedule and writes each run as one gzipped tar archive to a backup target. Archives can be encrypted with the server's age key. Everything lives under **Backups** in the sidebar, which has three tabs: **Jobs**, **Runs** and **Targets**.
@@ -17,10 +17,10 @@ Each job has exactly one source. To back up three stacks, create three jobs.
 | Source | Wizard label | What goes into the archive |
 |---|---|---|
 | `system` | **Whole dockmesh** | A consistent copy of the SQLite database (`VACUUM INTO`), the stacks directory and the data directory (keys, JWT secret, PKI, audit genesis). Left out: `<data>/backups`, leftovers of an earlier system restore and the database snapshots taken before migrations. No Docker volumes. |
-| `stack` | **Single stack** | Every file in the stack directory on the server plus every volume declared under the top-level `volumes:` of the stack's `compose.yaml`, each as a nested tar. |
+| `stack` | **Single stack** | Every file in the stack directory on the server, with owners, modes and times, plus every volume declared under the top-level `volumes:` of the stack's `compose.yaml`, each as a nested tar. With an environment override (`compose.<env>.yaml`), the volumes it declares are included too: the override the last successful deploy named, else the stack's default override. Variables in volume names resolve with the stack's `.env` (also when it is stored encrypted) and the global variables, as on deploy. `external` volumes and volumes with a fixed `name:` are included; anonymous volumes are not. |
 | `volume` | **Single volume** | The contents of one Docker volume. |
 
-A stack backup contains bind-mounted host paths only when they are inside the stack directory on the server. Relative bind mounts (`./data:/data`) of a stack on the server's own host resolve there, so their data is in the archive; on an agent host they resolve to the agent's copy of the stack directory, which is not backed up. Containers are not stopped while the archive is written, so a database that is busy writing can end up inconsistent. Use a [hook](#hooks) to dump it first.
+A stack backup contains bind-mounted host paths only when they are inside the stack directory on the server. Relative bind mounts (`./data:/data`) of a stack on the server's own host resolve there, so their data is in the archive; on an agent host they resolve to the agent's copy of the stack directory, which is not backed up. Files the server can't read itself, such as a database directory the container created as its own user with mode 0700, are read through a short-lived `busybox:1.38` helper container (pinned by digest) that mounts only the stack directory, read-only. A restore gives files of other users or groups back their owner, group, mode and times through the same helper; archives taken before Dockmesh recorded owners restore as before. Setuid and setgid bits are not restored. Since a stack backup holds bind-mounted data the server itself can't read, treat the permissions to download and restore backups as access to that data. Containers are not stopped while the archive is written, so a database that is busy writing can end up inconsistent. Use a [hook](#hooks) to dump it first.
 
 A stack run fails when the compose file can't be parsed or one of its volumes can't be archived. Verification and restore check that every volume the stack had is in the archive.
 
@@ -38,7 +38,7 @@ Volume backups use a short-lived helper container: `alpine:3.24` on the server's
 
 ## Targets
 
-A target is where archives go. Targets are saved objects: create them under **Backups** → **Targets** → **New target**, or set one up in the job wizard, which saves it under the job's name. Several jobs can share one target. Editing a target changes where every job that uses it writes, the target page lists those jobs under **Jobs writing here**, and a target that jobs still use can't be deleted.
+A target is where archives go. Targets are saved objects: create them under **Backups** → **Targets** → **New target**, or set one up in the job wizard, which saves it under the job's name. Several jobs can share one target. Editing a target changes where every job that uses it writes from the next run on; the target page lists those jobs under **Jobs writing here**. A target that jobs still use, or that still holds kept archives of runs, can't be deleted.
 
 | Type | Wizard label | Config fields | Defaults |
 |---|---|---|---|
@@ -52,17 +52,19 @@ The target wizard has three steps (**Type**, **Connection**, **Test**). **Run te
 
 Passwords, S3 secret keys and SFTP private keys are stored encrypted with the server's secrets key and are never shown again after saving. Leave a secret field empty when editing to keep the stored value.
 
-Archives are written to `jobs/<job id>-<job name>/<UTC timestamp>-r<run id>.tar.gz`, with `.age` appended when the run is encrypted. The job name is lowercased and every character other than `a-z`, `0-9` and `-` becomes `-`. Archives that older versions wrote to `jobs/<job name>/` stay where they are and are still restored and pruned from there.
+Archives are written to `jobs/<job id>-<job name>/<UTC timestamp>-r<run id>.tar.gz`, with `.age` appended when the run is encrypted. The job name is lowercased and every character other than `a-z`, `0-9` and `-` becomes `-`. Archives that older versions wrote to `jobs/<job name>/` stay where they are and are still restored and pruned from there. A run remembers the target it wrote to and where that target pointed at the time (path, bucket, prefix, share or server, not the credentials). Renaming a job starts a new folder, and older archives stay in the old one. Changing a job's target, or a target's path, bucket, prefix or share, leaves the archives already written where they are: restore, verify, download and retention of those runs use the place they were written to, with the target's current credentials. Saving such a change says how many older backups stay at the old location. Credentials are only used for the server and user they were entered for: after a target moves to another server, URL, endpoint or user, the runs written before can't be read through it (restore and verify say so) until the target points at that server again.
+
+Runs taken before Dockmesh recorded this (before v0.6.0) are looked up on the job's current target and then, by checksum, on every other saved target. The first time such a target is edited or the job is switched after the upgrade, Dockmesh notes the previous location on those runs, so they stay readable. If no saved target has the archive, restore and verify answer that it was not found and name where it most likely is; point the target back there, or move the archives to the new location.
 
 ### Target types: local, S3, SFTP, SMB, WebDAV
 
 What to know about each type:
 
-- **Local** writes on the server's disk, also for jobs of agent hosts. A local target may only write below an allowed directory, set in the `backups.local_roots` setting (one absolute path per line). A new install allows `/srv/backups` and `<data directory>/backups`; an upgraded install also allows the paths its local targets already used, and admins get a notice to review them. Changing `backups.local_roots` needs the permission to install Dockmesh updates (Settings & audit: Manage on everything). The wizard suggests `<data directory>/backups`. A local target without a path writes to `<data directory>/backups`, or, on installs upgraded from a version that resolved an empty path against the working directory and already had archives there, to that old `./data/backups` directory; the choice is stored in `backups.empty_path_dir`. A local target on the server's own disk does not protect you against losing that disk.
-- **S3**: works with AWS S3 and S3-compatible stores. **Use TLS** is off by default, so the target talks plain HTTP to the endpoint unless you tick it. Archives stream to the bucket without a temporary file.
-- **SFTP** takes a password, a private key (PEM or OpenSSH) or both. The server's host key is recorded on the first connection. If it changes later, runs to that target fail, admins get a notice, and the job and target menus offer **Accept new host key…**. Accept it only if you know why the key changed.
-- **SMB** connects directly from the server process; nothing is mounted on the host.
-- **WebDAV** writes each archive to a temporary file on the server and uploads it when the run finishes, so the server needs free temporary disk space as large as the archive.
+- **Local** writes on the server's disk, also for jobs of agent hosts. A local target may only write below an allowed directory, set in the `backups.local_roots` setting (one absolute path per line). A new install allows `/srv/backups` and `<data directory>/backups`; an upgraded install also allows the paths its local targets already used, and admins get a notice to review them. Changing `backups.local_roots` needs Settings & audit: Manage on everything (see [Setting `backups.local_roots` and `backups.timezone`](#setting-backupslocal_roots-and-backupstimezone)). The wizard suggests `<data directory>/backups`. A local target without a path writes to `<data directory>/backups`, or, on installs upgraded from a version that resolved an empty path against the working directory and already had archives there, to that old `./data/backups` directory; the choice is stored in `backups.empty_path_dir`. A relative path is resolved against the server's working directory (`/` for the systemd service), so use absolute paths. A local target on the server's own disk does not protect you against losing that disk.
+- **S3**: works with AWS S3 and S3-compatible stores. Don't start the prefix with `/`; trailing slashes are removed. **Use TLS** is off by default, so the target talks plain HTTP to the endpoint unless you tick it. Archives stream to the bucket without a temporary file.
+- **SFTP** takes a password, a private key (PEM or OpenSSH) or both. The server's host key is recorded on the first connection. If it changes later, runs to that target fail, admins get a notice, and the job and target menus offer **Accept new host key…**. Accept it only if you know why the key changed. A relative path starts at the login directory.
+- **SMB** connects directly from the server process; nothing is mounted on the host. The path is relative to the share; don't start it with `/`.
+- **WebDAV** writes each archive to `backup-spool/` in the server's data directory and uploads it when the run finishes, so the data directory needs free space as large as the archive plus 250 MB. If the space runs out, the run fails with a message.
 
 A run whose transfer stops moving data, because the target no longer answers or the source host stops sending, fails after 10 minutes without progress with "target stalled", and the job can run again. Slow transfers that keep moving are not cut off.
 
@@ -77,7 +79,7 @@ curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/j
   https://dockmesh.example.com/api/v1/settings
 ```
 
-The endpoint needs Settings & audit: Manage. A time zone that is not a valid IANA name is rejected.
+The endpoint needs Settings & audit: Manage on everything; `backups.local_roots` and `backups.empty_path_dir` also need `system.upgrade`, so a custom role with only `system.update` gets `403` for them. A time zone that is not a valid IANA name is rejected. A new directory must be an absolute path outside system directories (`/etc`, `/usr`, `/proc`, `/run`, `/root` and the like) and must not contain the data directory; other values are refused when saved. The service unit only lets the service write to the directories it knew when it was written. On an install with the root updater (every install from this version on), the Backups page lists the directories the service can't write to yet and offers **Allow writing**: after you confirm, Dockmesh waits for running deploys and updates, then the root updater writes the unit again from the stored settings and restarts the service for a few seconds (`POST /api/v1/system/unit-rewrite`, needs `system.upgrade`). If the server doesn't come back with the new unit within 180 s, the old unit is restored and admins get a notice. Without the root updater, run `sudo dockmesh system write-unit` and `sudo systemctl restart dockmesh` yourself. A directory that doesn't exist yet and can't be created by the service is listed with the command to create it.
 
 ## Creating a job
 
@@ -92,7 +94,7 @@ Job names must be unique after the normalisation above; `dockmesh-system` is res
 
 ### Schedules and time zone
 
-Schedules run in the time zone set in `backups.timezone`, an IANA name such as `Europe/Berlin`. Without it they use the time zone of the `dockmesh` process. The schedule step shows the zone in use. Changing the setting takes effect at once; runs in progress continue.
+Schedules run in the time zone set in `backups.timezone`, an IANA name such as `Europe/Berlin`. Without it they use the time zone of the `dockmesh` process (for the systemd service, the host's `/etc/localtime`). Cron expressions have five fields; day of week is 0–6 with Sunday as 0 (`7` is rejected), and names (`MON`, `JAN`) and `@daily`/`@hourly` are accepted. Daylight-saving changes are handled like classic cron. A schedule with a fixed time (no `*` in the minute or hour field, such as `30 2 * * *` or `@daily`) runs once on both change nights: when the clock goes back, a time in the repeated hour runs at its first occurrence only (`30 2 * * *` runs at 02:30 summer time, not again at 02:30 winter time); when the clock goes forward, a time in the skipped hour runs when that hour ends (03:00 in Europe). A schedule with `*` in the minute or hour field (`*/15 * * * *`, `0 * * * *`, `@hourly`) follows the clock: it runs in both passes of the repeated hour, and times in the skipped hour don't run. An hour field that lists hours (`0 0-23 * * *`, `0 1,2,3 * * *`) counts as a fixed time. The **Backup overdue** alert uses the same rule for the length of an interval. The schedule step shows the zone in use. Changing the setting takes effect at once; runs in progress continue.
 
 A job that is still running is not started a second time: a scheduled run is skipped with a notification, and **Run now** answers that the job is already running.
 
@@ -100,15 +102,19 @@ A job that is still running is not started a second time: a scheduled run is ski
 
 Retention runs after each successful run and has two settings, **Keep the newest N runs** (`retention_count`) and **Max age (days)** (`retention_days`). 0 turns a rule off. Both rules are applied independently: an archive is deleted if it is not among the newest N, or if it is older than the maximum age, even when it is among the newest N. The newest archive is never deleted.
 
-Retention works from the job's own run records, not from a listing of the target, so it never touches files of other jobs. Only successful runs count. A failed run deletes its partial archive right away; if that fails, the next retention pass retries. Runs whose archive retention removed stay in the list as pruned and can no longer be restored. Deleting a job keeps its runs and archives.
+Retention works from the job's own run records, not from a listing of the target, so it never touches files of other jobs. It deletes each archive where its run wrote it, also after the target or the job's target changed; while that place can't be opened (an SFTP server without a recorded host key) the run stays listed and is retried. Only successful runs count. A failed run deletes its partial archive right away; if that fails, the next retention pass retries. Runs whose archive retention removed stay in the list as pruned and can no longer be restored. Deleting a job keeps its runs and archives.
+
+### Missing archives
+
+A run shows **archive missing** when its target answered but the archive was no longer there, for example because it was moved or deleted outside Dockmesh. Restore, verify, download and retention notice this; an unreachable target doesn't count. The run can't be restored or downloaded (the API answers 409 `archive_missing`), and retention no longer counts it as one of the newest runs. Open the run to see where Dockmesh looked. Put the file back and click **Check again**, or click **Remove from list…** (Backups: Manage), which deletes only the run and its log.
 
 ### Encryption
 
 With **Encrypt at rest with age** on, the archive is encrypted to the server's age key (`secrets.age-key` in the data directory), the same key that protects stack `.env` files and stored credentials. There is no per-job key or passphrase.
 
-Encryption needs secrets encryption on the server (`DOCKMESH_SECRETS_ENCRYPT_ENV`, on by default). With it off, a job set to encrypt can't be saved or enabled, and an existing one fails its runs instead of writing an unencrypted archive; admins get a notice listing those jobs.
+Encryption needs secrets encryption on the server (`DOCKMESH_SECRETS_ENCRYPT_ENV`, on by default). With it off, a job set to encrypt can't be saved as enabled or be enabled, and an existing one fails its runs instead of writing an unencrypted archive; admins get a notice listing those jobs.
 
-Keep a copy of the key outside the server: without it nobody can decrypt the archives, Dockmesh included. **Download key backup** under **Settings** → **Encryption key** saves it; see [Disaster recovery](/docs/operations/disaster-recovery/#export-the-age-key). **Rotate key…** on the same page creates a new key. Earlier keys are kept in `secrets.age-key.history` and included in the downloaded key file, so archives from before a rotation can still be restored. Download the key again after every rotation.
+Keep a copy of the key outside the server: without it nobody can decrypt the archives, Dockmesh included. **Download key backup** under **Settings** → **Encryption key** saves it; see [Disaster recovery](/docs/operations/disaster-recovery/#export-the-age-key). **Rotate key…** on the same page creates a new key and re-encrypts everything the server stores encrypted, except the archives. Earlier keys are kept in `secrets.age-key.history` and included in the downloaded key file, so archives from before a rotation can still be restored. Download the key again after every rotation.
 
 ## Hooks
 
@@ -148,13 +154,13 @@ curl -s -H "Authorization: Bearer $TOKEN" "$DM/backups/jobs/$JOB" \
 
 `PUT /api/v1/backups/system/enabled` with `{"enabled": true}` creates a job named `dockmesh-system`: system source, daily at `0 3 * * *`, 14 days retention, local target `<data directory>/backups`, encrypted when secrets encryption is on. If a job with a system source already exists, it is enabled instead. `{"enabled": false}` disables it. The endpoint is admin-only and the UI has no switch for it; you can create the same job in the wizard with **Whole dockmesh**. Point it at an off-host target, for the reasons given under [Targets](#targets).
 
-Installs upgraded from versions that created this job on their own flag it for review on the **Jobs** tab with **Keep** and **Disable** buttons.
+Installs upgraded from versions that created this job on their own flag it for review on the **Jobs** tab with **Keep** and **Disable** buttons. The job keeps running on its schedule until someone chooses.
 
 ## Running and monitoring
 
 **Run now** (in a job's row menu and on the job page) and **Run all enabled** in the page header start runs in the background, so closing the page does not stop them. Each run shows its steps and live log in the progress dialog; the running-operations indicator in the top bar opens it from any page. The steps are: connect to host and target, pre-backup hooks, archive and upload, read back and verify, post-backup hooks, retention. After the upload the archive is read back from the target and its SHA-256 compared with what was written.
 
-The **Runs** tab lists every run with its status, size and duration; open one for its log and details. A failed run, or one that completed with warnings, sends a notification. Successful runs don't; they are listed under **Activity**. A run that was still running when the server stopped is marked failed at the next start.
+The **Runs** tab lists every run with its status, size and duration; open one for its log and details. A failed run, or one that completed with warnings, sends a bell notification to users who may view backups on the job's host (system jobs: users with Settings & audit: Manage on everything); without a notification channel on the alert rules, the bell is the only signal. A run of a job whose host is offline or gone fails. Successful runs don't; they are listed under **Activity**. A run that was still running when the server stopped is marked failed at the next start.
 
 From the command line, `dmctl backup run <job>` starts a run, waits until it finishes and exits non-zero when it failed; `--no-wait` returns once it started. See [dmctl](/docs/reference/dmctl/).
 
@@ -173,12 +179,14 @@ Click **Restore…** in a run's row menu or on the run's page, or **Restore last
 - **Existing data**: **Replace** (the default) or **Merge**.
 - The target name, typed to confirm.
 
-**Merge** writes the archive's files over what is there and keeps everything else. **Replace** makes the volume match the backup: it extracts the archive into a staging directory inside the volume and swaps the old contents out only after it extracted completely, so a broken connection to the agent, a failing extraction or too little free space leaves the volume as it was. Replace needs free space for the old and new contents side by side, a run with a recorded checksum (older runs can only be merged), an up-to-date agent on agent hosts, and no running container using the volume. Dockmesh does not stop containers for you: stop the stack first and deploy it afterwards.
+**Merge** writes the archive's files over what is there and keeps everything else. **Replace** makes the volume match the backup: it extracts the archive into a staging directory inside the volume and swaps the old contents out only after it extracted completely, so a broken connection to the agent, a failing extraction or too little free space leaves the volume as it was. Replace needs free space for the old and new contents side by side, a run with a recorded checksum, an up-to-date agent on agent hosts, and no running container using the volume. Dockmesh does not stop containers for you: stop the stack first and deploy it afterwards.
 
-Every restore downloads the archive once, checks it against the recorded checksum, verifies it completely and restores from that same copy, so a damaged or swapped archive never overwrites anything. Only one restore at a time may write a given volume or stack, and at most two restores run at once. A restore shows its steps in the progress dialog and can be cancelled while it downloads or verifies the archive; nothing has been written then. Once it writes, it runs to the end.
+Every restore downloads the archive once, checks it against the recorded checksum, verifies it completely and restores from that same copy, so a damaged or swapped archive never overwrites anything. The copy goes to `backup-spool/` in the server's data directory; the restore is refused before the download when the archive's recorded size doesn't fit there with 250 MB to spare. Only one restore at a time may write a given volume or stack, and at most two restores run at once. A restore shows its steps in the progress dialog and can be cancelled while it downloads or verifies the archive; nothing has been written then. Once it writes, it runs to the end.
+
+A few old runs have no recorded checksum. Dockmesh then can't tell whether the archive was changed or damaged since it was written, so the dialog says so and asks you to confirm, and only **Merge** is possible. In the API, set `accept_unverified`; without it the answer is 409 `backup_unverified`. Failed runs can't be restored.
 
 - **Volume run**: restored into the named volume on the chosen host.
-- **Stack run**: the stack files are written to the stack directory on the server and the volumes go to the chosen host. Restoring under another stack name gives the copy its own volumes (`<new-stack>_<volume>`); volumes with a fixed `name:` are left alone and listed as warnings. The stack is not redeployed; deploy it afterwards. The stack page of a stack whose `compose.yaml` is missing offers **Restore from last backup**, which restores its newest stack run in place with **Replace**.
+- **Stack run**: the stack files are written to the stack directory on the server and the volumes go to the chosen host. Restoring under another stack name gives the copy its own volumes (`<new-stack>_<volume>`); volumes with a fixed `name:` are left alone and listed as warnings. The stack is not redeployed; deploy it afterwards. The stack page of a stack whose `compose.yaml` is missing offers **Restore from last backup**, which restores its newest stack run in place with **Replace**, or with **Merge** when that run has no recorded checksum.
 - **System run**: see [Restoring the whole system](#restoring-the-whole-system).
 
 Restoring into one of Dockmesh's own volumes (the proxy and agent volumes, or any volume a server, proxy or agent container mounts) is refused for non-admins.
@@ -195,7 +203,7 @@ System restores need Settings & audit: Manage on everything. Restoring onto a fr
 
 ## Verify
 
-Verification of a single run has no UI. Both endpoints need the **Operate** level for backups (`backups.restore`):
+Apart from **Check again** on a run with a missing archive, verification has no UI. Both endpoints need the **Operate** level for backups (`backups.restore`):
 
 | Endpoint | What it checks |
 |---|---|
@@ -210,7 +218,7 @@ Backup permissions come from the **Backups** area of a role, on assignments that
 |---|---|
 | View | List jobs, targets and runs and read run logs on covered hosts |
 | Operate | Run jobs now, restore and verify runs |
-| Manage | Create, edit and delete jobs and targets |
+| Manage | Create, edit and delete jobs and targets, remove runs whose archive is missing |
 | Extra **Download backup archives** | Download decrypted archives of covered hosts; stack archives contain the stack's secrets |
 | Extra **Export the backup encryption key** | Download the key that decrypts every backup; needs an assignment on everything |
 

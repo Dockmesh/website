@@ -1,7 +1,7 @@
 ---
 title: Git sources
 description: Keep a stack's compose.yaml and .env in sync with a Git repository, by polling, on demand or through a push webhook.
-lastUpdated: 2026-11-10T14:18:45Z
+lastUpdated: 2026-12-11T09:09:12Z
 ---
 
 A git source binds one stack to a branch of a Git repository. Dockmesh clones the repository, copies the compose file into the stack directory and, if you turn it on, deploys the stack whenever a new commit arrives.
@@ -29,7 +29,7 @@ Either way the configuration is saved first and the first sync runs right away. 
 
 **HTTPS:** enter a username and a personal access token. GitHub does not accept account passwords; create a fine-grained token with **Contents: Read-only** on the repository, or a classic token with the `repo` scope.
 
-**SSH:** enter the SSH user (default `git`) and paste an OpenSSH private key without a passphrase. Use a deploy key with read access to this one repository. The Git host's key is checked against `~/.ssh/known_hosts` of the user the server runs as, or `/etc/ssh/ssh_known_hosts` (or the files listed in `SSH_KNOWN_HOSTS`). If the sync fails with a host key error, add the key there, for example with `ssh-keyscan github.com >> ~/.ssh/known_hosts` as that user.
+**SSH:** enter the SSH user (default `git`) and paste an OpenSSH private key without a passphrase. Use a deploy key with read access to this one repository. The Git host's key is checked against `~/.ssh/known_hosts` of the user the server runs as, `/etc/ssh/ssh_known_hosts` and `/etc/dockmesh/known_hosts`; when `SSH_KNOWN_HOSTS` is set, only the files it lists are read. An unknown host key is never accepted, and a host without any of these files fails with an error that says where to add the key. The `dockmesh` service account has no home directory, so add the key to `/etc/dockmesh/known_hosts` or `/etc/ssh/ssh_known_hosts`, or set `SSH_KNOWN_HOSTS` in `dockmesh.env` to a file the `dockmesh` account can read and restart the service. Check the key before you add it: `ssh-keyscan github.com | ssh-keygen -lf -` prints its fingerprint, which must match the one your Git host publishes. For installs that ran the server as root, the installer copies the keys that `/root/.ssh/known_hosts` holds for the Git servers of SSH sources to `/etc/dockmesh/known_hosts` on every upgrade, for each server without an entry there or in `/etc/ssh/ssh_known_hosts` (revoked keys are not copied); on a server updated with **Update now**, run the installer once or add the keys yourself.
 
 The token, the SSH key and the webhook secret are encrypted with the server's secrets key before they are stored, as long as secrets encryption is on (`DOCKMESH_SECRETS_ENCRYPT_ENV`, default `true`). Webhook secrets stored in plaintext by older versions are encrypted at the next start. None of them is returned by the API. When you edit the source, leave a field blank to keep the stored value.
 
@@ -71,11 +71,14 @@ Every 30 seconds Dockmesh checks which sources are due and syncs them. A source 
 
 ## Auto-deploy
 
+The last synced commit is stored in the database, not taken from the clone in `git-cache/`: deleting the cache only causes a fresh clone. After restoring a database backup taken before the latest commit was synced, the next sync treats that commit as new.
+
 With **Auto-deploy on new commits** on, every sync that pulls a new commit deploys the stack, like a manual **Deploy** with these differences:
 
 - It runs on the host the stack is deployed on. A stack that was never deployed is deployed on the host it was created for, or on the server host if it has none.
 - Every image is pulled again, also on agent hosts, so a new image pushed under the same tag is picked up.
 - Global environment variables and the stack's default environment override are applied. If the override file was added or changed since the last manual deploy, the auto-deploy fails with `environment override changed since the last manual deploy`; deploy once by hand after you add or change an override.
+- If another operation (a deploy, scaling, a rolling update or an image update) is changing the stack, the auto-deploy waits up to 10 minutes for it to finish, then fails with `stack <name> is busy`.
 - The deployment record and the stack's **History** are updated (marked as a git deploy, with the commit SHA), and the result is sent to the notification bell.
 
 A failed auto-deploy does not fail the sync: the new files are in place, and the error is in the notification and in **History**.
@@ -107,7 +110,7 @@ Deleting a stack also deletes its git source and the local clone, so a later com
 ## Limits
 
 - One git source per stack, one branch per source.
-- The repository's other files reach the stack directory on the server only. Deploys on an agent host send only `compose.yaml` and `.env`, so relative bind mounts like `./config:/etc/app` resolve to the stack directory on the agent, where those files don't exist.
+- The repository's other files reach an agent host with each deploy, up to 8 MiB per stack; agents older than the server receive only `compose.yaml` and `.env`. See [Files next to compose.yaml on agent hosts](/docs/concepts/stacks/#files-next-to-composeyaml-on-agent-hosts).
 
 ## Permissions
 

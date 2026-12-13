@@ -1,7 +1,7 @@
 ---
 title: Stacks
 description: Create, edit, deploy, roll back, adopt and delete Compose stacks from the Dockmesh web UI.
-lastUpdated: 2026-11-10T14:55:55Z
+lastUpdated: 2026-12-04T18:38:17Z
 ---
 
 This page covers the **Stacks** pages in the UI. How a stack is stored on disk and what a deploy does to your containers is explained in [Stacks (concepts)](/docs/concepts/stacks/); read that first if you are moving existing Compose projects over.
@@ -92,6 +92,8 @@ On the server's host the header shows live progress: pulling, creating, starting
 
 Common failures are translated into readable messages, for example a host port that is already in use or a pull that failed because registry credentials are missing (see [Registries](/docs/features/registries/)).
 
+Only one operation changes a stack's containers at a time: a deploy, a rollback from the history, scaling, a rolling update or an image update. Starting another one while it runs is refused with **stack &lt;name&gt; is busy: &lt;operation&gt; running since &lt;time&gt;**; try again when it has finished. Stacks with other names, and the same stack name on another host, are not held up. A git auto-deploy waits up to 10 minutes for the stack to become free, and auto-scaling tries again at its next check.
+
 **Stop** stops and removes all of the stack's containers. Networks, volumes and files stay, and the next deploy creates the containers again.
 
 Relative bind mounts such as `./data:/data` point into the stack's directory (on agent hosts, into the agent's copy of it). Stacks that an earlier version deployed with such mounts need one redeploy to move their data there. See [Relative paths and the staging directory](/docs/concepts/stacks/#relative-paths-and-the-staging-directory).
@@ -169,7 +171,7 @@ When a stack's `compose.yaml` is missing or empty, the stack page hides the tabs
 
 ## Deleting a stack
 
-**Delete stack…** (in the **More stack actions** menu, at the bottom of the **Settings** tab, or **Delete…** in the stack list) opens **Delete stack &lt;name&gt;**. Type the stack's name to confirm. Deleting always removes the stack directory, which on the server's host includes the data of relative bind mounts, and the stack's git source with its clone, so a later commit can't bring the stack back. You choose what else is cleaned up:
+**Delete stack…** (in the **More stack actions** menu, at the bottom of the **Settings** tab, or **Delete…** in the stack list) opens **Delete stack &lt;name&gt;**. Type the stack's name to confirm. Deleting always removes the stack directory, which includes the data of relative bind mounts on the server's host and on agent hosts, and the stack's git source with its clone, so a later commit can't bring the stack back. Bind data owned by another user, such as a database directory the container created as its own user, is removed through a short-lived `busybox:1.38` helper container (pinned by digest) with only the stack directory mounted. If anything is left afterwards, the delete fails and names what is left. You choose what else is cleaned up:
 
 | Option | Default | Notes |
 |---|---|---|
@@ -178,7 +180,11 @@ When a stack's `compose.yaml` is missing or empty, the stack page hides the tabs
 | **Remove volumes** | off | Deletes the data permanently. External volumes are never removed. |
 | **Remove images** | off | Images shared with other projects are kept. |
 
+A stack on a Swarm cluster has no such options; see [Deleting a stack on a Swarm](/docs/features/swarm/#deleting-a-stack).
+
 The dialog lists exactly which networks, volumes and images would be removed. Network, volume and image cleanup only works on the server's host; for a stack on an agent host the dialog says **Resource cleanup unavailable for this host**. **Stop and remove containers** still works there, and the files are removed. Clean up on that host with `docker` afterwards.
+
+For a stack on an agent host, the agent removes its copy first and the dialog waits for its answer. If the agent fails, the stack stays on the server and on the agent and the error shows the agent's message, for example a helper image an air-gapped host can't pull. If the agent is offline, the stack list shows **Delete pending on &lt;host&gt;** and the delete finishes when the host reconnects. A failure at that point raises a notice with the agent's message, and the next reconnect tries again. Deploying the stack on that host before then cancels the delete; a deploy to another host is refused until the delete is done.
 
 ## Permissions
 

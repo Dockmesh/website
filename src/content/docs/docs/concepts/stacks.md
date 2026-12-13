@@ -1,7 +1,7 @@
 ---
 title: Stacks
 description: How Dockmesh stores stacks as Compose files on disk, what it keeps in the database, and exactly what a deploy does with your compose.yaml.
-lastUpdated: 2026-11-10T14:18:45Z
+lastUpdated: 2026-12-03T17:01:36Z
 ---
 
 A stack is one Compose project: a directory under the stacks root with a `compose.yaml` in it. The directory name is the stack name and the Compose project name, so every container Dockmesh creates for the stack carries the label `com.docker.compose.project=<name>`.
@@ -22,7 +22,7 @@ Only one of `.env` and `.env.age` exists at a time; saving the environment in th
 
 Keep `secrets.age-key` in the data directory backed up. Without it, every `.env.age` is unreadable.
 
-The encryption covers the stack's `.env` at rest in the stacks directory. Plaintext copies of the environment still exist in other places: in the temporary staging directory during a deploy, and in the copy an agent keeps of each stack deployed on its host. Template placeholders used in `compose.yaml`, generated secrets included, are written into `compose.yaml` in plain text.
+The encryption covers the stack's `.env` at rest in the stacks directory. Plaintext copies of the environment still exist in other places: in the temporary staging directory during a deploy (mode `0600`, removed afterwards), and in the container configuration Docker keeps on the host (`docker inspect` shows it). Agents keep only `compose.yaml` and `.dockmesh.meta.json` of a stack; a `.env` copy left by an agent before 0.6.0 is removed at the next deploy of that stack, unless a container of the stack bind-mounts it or its directory. Template placeholders used in `compose.yaml`, generated secrets included, are written into `compose.yaml` in plain text.
 
 The full directory tree is in [Filesystem layout](/docs/reference/filesystem-layout/).
 
@@ -40,7 +40,7 @@ You can edit stack files with any editor, `git pull` or `rsync`. Dockmesh notice
 
 Nothing is redeployed automatically. The next deploy picks up whatever is on disk.
 
-A service that bind-mounts the stack directory itself writable (`.:/app`) can rewrite its own `compose.yaml` and `.env`; the stack page warns about it. Mount a subdirectory, or add `:ro`.
+A service with a writable bind mount of the stack directory (`.:/app`), of a directory above it (`..`, `/srv`, `/`), of the same directory through an absolute path or a symlink, or of `compose.yaml`, an override, `.env` or the meta file, can rewrite the files its next deploy uses. The stack page names each such service and mount, and **Deploy** asks before it goes ahead; the deploy itself is not refused. Mount a subdirectory such as `./data`, or add `:ro`. Sources written with variables are not checked.
 
 A stack directory you create by hand while the server is running does not appear in the stack list until the server restarts. To bring in existing Compose projects, use `dockmesh import compose-dir` or adopt a running project from the UI (see [Stacks](/docs/features/stacks/)).
 
@@ -53,7 +53,7 @@ A stack directory you create by hand while the server is running does not appear
 
 ### One host per stack
 
-The deployment record is keyed by stack name, so a stack is deployed on exactly one host. If you deploy the same stack to a second host, the record now points at the second host and the containers on the first host keep running unmanaged. To run the same app on two hosts, create two stacks (`app-eu`, `app-us`).
+The deployment record is keyed by stack name, so a stack is deployed on exactly one host, or on one [Docker Swarm cluster](/docs/features/swarm/). If you deploy the same stack to a second host, the record now points at the second host and the containers on the first host keep running unmanaged. To run the same app on two hosts, create two stacks (`app-eu`, `app-us`).
 
 The stack page deploys to the host selected in the host switcher. With **All hosts** selected it uses the host from the deployment record, or the host the stack was created for.
 
@@ -108,15 +108,27 @@ Two cases fail instead of being ignored: a service with `build:` and no `image:`
 The compose file is parsed inside a temporary staging directory that is deleted after the deploy. Relative bind mounts are pointed back at the stack's persistent directory, as `docker compose` would mount them:
 
 - On the server's host, `./data:/data` mounts `<stacks root>/<stack>/data`.
-- On an agent host, it mounts the agent's copy of the stack directory, `/var/lib/dockmesh/stacks/<stack>/data` with the agent's default data directory.
+- On an agent host, it mounts the agent's copy of the stack directory, `/var/lib/dockmesh-agent/stacks/<stack>/data` with the agent's default data directory.
+
+The same applies to the `file:` of top-level `configs` and `secrets` and to `build.context`, which Dockmesh parses but does not use (see the list above). A path that climbs out of the stack directory, such as `../shared:/shared`, resolves next to it (`<stacks root>/shared`), on the server and on agents alike. The deploy goes ahead and lists each such path with the host path it points to.
 
 Data in such a directory on the server's host is part of every stack and system backup, because both archive the stack directory. Data on an agent host is not backed up; use named volumes there.
 
+### Files next to compose.yaml on agent hosts
+
+A deploy to an agent carries the other files of the stack directory on the server along, such as `./html/index.html` or `./nginx.conf` from the stack folder or from a [git source](/docs/features/git-sources/), and the agent writes them into its copy of the stack directory before the containers start. File modes are kept. `.env`, the compose files, override files, `.git` and Dockmesh's own files are not copied; neither are symlinks, special files and files the server can't read.
+
+- **Size:** at most 8 MiB and 2000 files and directories per stack. A larger stack directory is refused with a message that names its largest files. Keep data in a volume and large files in the image.
+- **What the agent changes:** it remembers what it wrote, outside the stack directory. A file is replaced only while it still holds what Dockmesh wrote last time, and a file deleted on the server is removed on the next deploy under the same condition, together with the directories Dockmesh created once they are empty. A file a container wrote or changed is never overwritten or removed. Files that are kept this way are listed after the deploy with the reason, for example a directory where a file should be: Docker creates one when a bind source like `./nginx.conf` is missing, so remove that directory on the host once and deploy again. Stacks deployed before their files reached the agent may also have a directory Docker created as root, such as `html/` for `./html:/usr/share/nginx/html`; the agent can't write there, and the deploy names the directory and the `chown` command that hands it to the agent.
+- **Older agents** still receive only `compose.yaml` and `.env`. The deploy works as before and says how many files the agent missed; update the agent from the **Hosts** page.
+
 Other relative paths still resolve against the staging directory, which only holds `compose.yaml` and `.env`: `env_file:` entries other than `.env`, and `extends` or `include` of other files, are not found.
+
+On hosts whose agent is older than the server, the server checks the compose file before sending it, without reading any other file: `env_file:` must be a relative path inside the stack folder, without `..`, `~` or variables, and `include`, `label_file`, `extends` from another file, top-level `jobs`, compose keys written in upper case and explicit YAML tags such as `!reset`, `!override` or `!!merge` are refused. Such a deploy or scale answers with a hint to upgrade the agent from the **Hosts** page.
 
 Stacks deployed by earlier versions may still run with bind mounts into an old staging directory, which no longer exists on disk. Admins get a notice per stack ("Redeploy stack … on …"); on agent hosts, upgrade the agent first. The next deploy moves the files the old container wrote into the stack directory, if that directory is still empty, and then recreates the container. If the copy fails, the deploy stops, the old container is started again, and admins get a notice. Scaling and rolling updates are refused until the stack has been redeployed.
 
-When an environment override is active, the files are merged in the stack directory on the server first, so relative paths become absolute paths under the server's stacks root. That works on the server's host; on an agent host the path usually does not exist.
+When an environment override is active, the server merges the files first and keeps relative paths such as `./html` or `../shared` relative, so the host that deploys resolves them against its own stack directory, the same as without an override. Agents older than the server get the paths resolved against the server's stack directory instead, which usually does not exist on the agent host; update the agent from the **Hosts** page.
 
 ## Environment overrides
 
