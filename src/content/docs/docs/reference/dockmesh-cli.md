@@ -1,7 +1,7 @@
 ---
 title: dockmesh and dockmesh-agent commands
 description: Every subcommand and flag of the dockmesh server binary and the dockmesh-agent binary.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-12T10:23:33Z
 ---
 
 The `dockmesh` binary is both the server and its admin tool. Run without arguments (or with `serve`) it starts the server; every other subcommand runs once on the server host and exits. These commands work directly on the database and data directory, so they need no API token. For remote, token-based work use [dmctl](/docs/reference/dmctl/).
@@ -136,8 +136,8 @@ Secrets are never written into the file: the admin password is `admin.password_f
 | `admin.username`, `admin.email` | `admin`, none | The first admin account. |
 | `admin.password_file`, `admin.password_hash` | | The admin password, exactly one of them. |
 | `address.base_url` | `<first IP>:8080` | The address users and agents use. |
-| `address.http_addr` | `:8080` (`127.0.0.1:8080` with `tls.mode: proxy` or `caddy`) | The web listener. |
-| `address.agent_port` | `8443` | The agent listener's port; it must differ from the web port. |
+| `address.http_addr` | `:8080` (`127.0.0.1:8080` with `tls.mode: proxy` or `caddy`) | The web listener. Its port must be 1024 or higher, unless a drop-in gives the service `AmbientCapabilities=CAP_NET_BIND_SERVICE`. |
+| `address.agent_port` | `8443` | The agent listener's port; it must differ from the web port, and the same limit applies. |
 | `address.agent_url` | derived from `base_url` and the agent port | The `wss://` URL agents connect to, saved as the **Agent public URL** setting. |
 | `tls.mode` | `internal` | `internal`, `file`, `caddy` or `proxy`. |
 | `tls.cert_file`, `tls.key_file` | | Your own certificate and key, with `mode: file`. A pair that does not match or an expired certificate is refused. |
