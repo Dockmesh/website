@@ -1,7 +1,7 @@
 ---
 title: Stacks
 description: Create, edit, deploy, roll back, adopt and delete Compose stacks from the Dockmesh web UI.
-lastUpdated: 2026-12-04T18:38:17Z
+lastUpdated: 2026-12-15T09:31:25Z
 ---
 
 This page covers the **Stacks** pages in the UI. How a stack is stored on disk and what a deploy does to your containers is explained in [Stacks (concepts)](/docs/concepts/stacks/); read that first if you are moving existing Compose projects over.
@@ -159,7 +159,7 @@ dmctl stack adopt .
 
 The global `--host` flag of `dmctl` picks the host when the project runs on an agent.
 
-Adoption changes nothing on the containers. The first **Deploy** afterwards recreates every container from the adopted `compose.yaml`, so check the file first, especially relative bind mounts and the [fields Dockmesh ignores](/docs/concepts/stacks/#compose-fields-that-are-silently-ignored).
+Adoption changes nothing on the containers. The first **Deploy** afterwards recreates every container from the adopted `compose.yaml`, so check the file first, especially relative bind mounts and the [fields Dockmesh ignores](/docs/concepts/stacks/#compose-fields-that-are-ignored).
 
 ## Recovering a stack
 
