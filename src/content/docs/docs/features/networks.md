@@ -1,7 +1,7 @@
 ---
 title: Networks
 description: List and inspect Docker networks, see which containers are attached, and create, remove or prune networks.
-lastUpdated: 2026-11-20T21:25:14Z
+lastUpdated: 2026-12-15T09:31:25Z
 ---
 
 The **Networks** tab on the **Resources** page lists the Docker networks on the host selected in the host switcher, or on every host with **All hosts**. Stacks create their own project networks on deploy (named `<stack>_<key>` unless the compose file sets a `name`), so you mostly use this tab to look things up. `/networks` redirects to this tab.
@@ -43,7 +43,7 @@ networks:
     internal: true
 ```
 
-Dockmesh ignores the top-level `ipam` key in compose files (see [Compose fields that are silently ignored](/docs/concepts/stacks/#compose-fields-that-are-silently-ignored)), so custom subnets need to be created with `docker network create` on the host and referenced as `external: true`.
+Dockmesh ignores the top-level `ipam` key in compose files (see [Compose fields that are ignored](/docs/concepts/stacks/#compose-fields-that-are-ignored)), so custom subnets need to be created with `docker network create` on the host and referenced as `external: true`.
 
 ## Removing and pruning
 
