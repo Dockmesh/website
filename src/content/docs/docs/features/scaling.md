@@ -1,7 +1,7 @@
 ---
 title: Scaling
 description: Run several containers for one service, replace them one at a time with a rolling update, and what auto-scaling rules do.
-lastUpdated: 2026-12-15T09:31:25Z
+lastUpdated: 2026-12-16T00:34:50Z
 ---
 
 Dockmesh can run more than one container for a service of a stack and replace them one by one. This is container-level scaling on one host. There is no load balancer; containers of a scaled service share the service name as a network alias, so other containers on the same network reach them through Docker's DNS.
@@ -42,7 +42,7 @@ Things to know:
 | **Parallelism** | How many containers to replace before the next delay. Containers in one batch are still replaced one after the other. 1 is the safest. |
 | **On failure** | **pause**: stop at the first failed replica. **continue**: replace the rest anyway. **rollback**: recreate the replicas replaced so far from the image they ran before, then stop. When the image reference is unchanged (same tag), nothing is rolled back. |
 
-The dialog always sends its own **Order**, **Parallelism** and **On failure** values (preset to **stop-first**, 1, **pause**), so from the UI only the delay comes from `deploy.update_config`. API calls that leave fields out fall back to `deploy.update_config` on the service, then to those defaults. Each new container must pass its health check, as in a normal deploy. The service's `depends_on` conditions are checked first. Afterwards, services that share its network are recreated and services that depend on it with `restart: true` are restarted. **start-first** is refused for services with `container_name` or a fixed host port, because two containers would collide. Rolling updates don't pull images either.
+The dialog always sends its own **Order**, **Parallelism** and **On failure** values (preset to **stop-first**, 1, **pause**), so from the UI only the delay comes from `deploy.update_config`. API calls that leave fields out fall back to `deploy.update_config` on the service, then to those defaults. Each new container must pass its health check, as in a normal deploy. The service's `depends_on` conditions are checked first. Afterwards, services that share its network are recreated and services that depend on it with `restart: true` are restarted. **start-first** is refused for services with `container_name` or a fixed host port, because two containers would collide. With **start-first**, the new container starts with empty anonymous volumes, because both containers run at the same time; use **stop-first** to keep them. Rolling updates don't pull images either.
 
 Rolling updates work on the server host only. On an agent host the request fails with an error.
 

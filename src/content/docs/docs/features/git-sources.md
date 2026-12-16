@@ -1,7 +1,7 @@
 ---
 title: Git sources
 description: Keep a stack's compose.yaml and .env in sync with a Git repository, by polling, on demand or through a push webhook.
-lastUpdated: 2026-12-11T09:09:12Z
+lastUpdated: 2026-12-16T10:28:39Z
 ---
 
 A git source binds one stack to a branch of a Git repository. Dockmesh clones the repository, copies the compose file into the stack directory and, if you turn it on, deploys the stack whenever a new commit arrives.
@@ -75,7 +75,7 @@ The last synced commit is stored in the database, not taken from the clone in `g
 
 With **Auto-deploy on new commits** on, every sync that pulls a new commit deploys the stack, like a manual **Deploy** with these differences:
 
-- It runs on the host the stack is deployed on. A stack that was never deployed is deployed on the host it was created for, or on the server host if it has none.
+- It runs on the host the stack is deployed on. A stack that was never deployed is deployed on the host it was created for. If it has none, the auto-deploy fails with `the stack has no host yet`; deploy it once by hand. A stack created from Git with auto-deploy on and no host chosen gets the server host.
 - Every image is pulled again, also on agent hosts, so a new image pushed under the same tag is picked up.
 - Global environment variables and the stack's default environment override are applied. If the override file was added or changed since the last manual deploy, the auto-deploy fails with `environment override changed since the last manual deploy`; deploy once by hand after you add or change an override.
 - If another operation (a deploy, scaling, a rolling update or an image update) is changing the stack, the auto-deploy waits up to 10 minutes for it to finish, then fails with `stack <name> is busy`.
