@@ -1,7 +1,7 @@
 ---
 title: Stacks
 description: How Dockmesh stores stacks as Compose files on disk, what it keeps in the database, and exactly what a deploy does with your compose.yaml.
-lastUpdated: 2026-12-15T09:31:25Z
+lastUpdated: 2026-12-16T10:13:13Z
 ---
 
 A stack is one Compose project: a directory under the stacks root with a `compose.yaml` in it. The directory name is the stack name and the Compose project name, so every container Dockmesh creates for the stack carries the label `com.docker.compose.project=<name>`.
@@ -65,9 +65,13 @@ Before a deploy, Dockmesh puts the global environment variables in front of the 
 2. Check the start order and the `depends_on` conditions. A file that can't be deployed as written is refused here, before anything changes.
 3. Pull images for all services. An image is pulled when it is missing locally, when the service sets `pull_policy: always`, or when a git auto-deploy forces it. If a pull fails for an image that is not cached, the deploy stops here and the running containers are not touched.
 4. Create missing project networks and volumes. Existing ones are left alone.
-5. For each service, dependencies first: stop and remove the existing container with the same name, create a new one, start it and wait for it to become healthy. Services that don't depend on each other go in alphabetical order.
+5. For each service, dependencies first: create the new container, stop and remove the old one, then start the new one and wait for it to become healthy. If Docker refuses to create it, the old container keeps running. Services that don't depend on each other go in alphabetical order.
 
 Every deploy recreates every container in the stack, even when nothing changed. There is no config-hash comparison. Expect a short restart of each service on each deploy.
+
+The new container gets the named volumes of `compose.yaml` and keeps the old container's anonymous volumes: a path under `volumes:` without a name, or a `VOLUME` of the image. **Stop** removes the containers, so the next deploy starts with empty anonymous volumes; give data that matters a named volume. Before 0.6.2 every redeploy started with empty anonymous volumes; the earlier data may still be in an unused volume, see [Data from before 0.6.2](/docs/features/volumes/#data-from-before-062).
+
+**Interrupted redeploys.** If the server, the agent or Docker stops while a deploy replaces a container, Dockmesh cleans up when it is back, at the latest before the stack's next deploy, scale or rolling update. If the old container is still there, it stays and is restarted if it was running; otherwise the new one takes over. Both use the same anonymous volumes. Admins get a notice, and the audit log has an entry `stack.redeploy_resolved`. A deploy, stop or scale of the stack waits up to a minute for this, then answers that the stack is busy. Services the deploy had not reached still run the old version, so deploy the stack again. On an agent host this needs agent 0.6.2 or newer.
 
 Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. Networks and volumes without an explicit `name` become `<stack>_<key>`.
 
