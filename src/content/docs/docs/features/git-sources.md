@@ -1,7 +1,7 @@
 ---
 title: Git sources
 description: Keep a stack's compose.yaml and .env in sync with a Git repository, by polling, on demand or through a push webhook.
-lastUpdated: 2026-12-16T10:28:39Z
+lastUpdated: 2026-12-24T16:04:31Z
 ---
 
 A git source binds one stack to a branch of a Git repository. Dockmesh clones the repository, copies the compose file into the stack directory and, if you turn it on, deploys the stack whenever a new commit arrives.
@@ -48,7 +48,7 @@ The stack's **Settings** tab shows the repository, branch and path, whether it d
 
 ### Paths stay inside the repository
 
-The clone is read through a directory handle that cannot leave it. A **Path in repo** that leads outside the repository is rejected, and a symlink in the repository that points outside the clone is skipped with a warning in the server log. Symlinks to files inside the clone are copied as the files they point to. The stack directory is written the same way, so a symlink that a container left in a bind-mounted part of the stack directory can't redirect the copy elsewhere.
+The clone is read through a directory handle that cannot leave it. A **Path in repo** that leads outside the repository is rejected, and a symlink in the repository that points outside the clone is skipped with a warning in the server log. Symlinks to files inside the clone are copied as the files they point to. The stack directory is written the same way, so a symlink that a container left in a bind-mounted part of the stack directory can't redirect the copy elsewhere; a link in place of a file is replaced by the repository's file, with a notice.
 
 The repository still decides what runs: its compose file, and any build context or config file it ships, end up on the host. Only connect repositories whose push access you control.
 
