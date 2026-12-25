@@ -10,7 +10,7 @@ import { LINKS, INSTALL_CMD } from '../data/site';
 import { getReleases } from '../lib/changelog';
 
 const [latest] = await getReleases();
-const agentCmd = 'curl -fsSL "https://<your-server>/install/agent.sh?token=…" | sudo bash';
+const agentCmd = "curl -fsSLk --pinnedpubkey 'sha256//…' https://<your-server>:8443/install/agent.sh | sudo bash -s -- --token …";
 const composeSnippet = 'services:\n  app:\n    image: ghcr.io/you/app:1.4\n    ports:\n      - "8080:80"';
 const hosts: [string, number, number][] = [['home-nas · behind NAT', 14, 20], ['vps-frankfurt', 80, 16], ['office-pi', 12, 80], ['customer-01 · firewall', 82, 82]];
 ---
