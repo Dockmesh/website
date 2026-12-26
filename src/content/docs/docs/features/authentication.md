@@ -1,7 +1,7 @@
 ---
 title: Authentication
 description: Local sign-in, password policy, lockout and rate limits, sessions, two-factor authentication, trusted proxies and invites in Dockmesh.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-26T10:12:19Z
 ---
 
 Dockmesh has its own user accounts with passwords, and can also sign users in through [SSO providers](/docs/features/sso/). The instance-wide settings described here are under **Settings → Authentication** (needs Settings & audit: Manage on everything). Each user manages their own password, 2FA and sessions on the **My account** page, from the user menu at the bottom of the sidebar.
@@ -38,7 +38,7 @@ Independent of that policy, Dockmesh limits failed attempts. The per-username co
 | 10 failed password or 2FA attempts for one username within 15 minutes | 15 minutes, that username |
 | 100 failed password sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 20 failed 2FA codes from one client address within 15 minutes | 15 minutes, that address |
-| 10 failed LDAP sign-ins for one username within 15 minutes | 15 minutes, that username |
+| 10 failed LDAP passwords for one username within 15 minutes | 15 minutes, that username |
 | 100 failed LDAP sign-ins from one client address within 15 minutes | 15 minutes, that address |
 | 5 wrong codes when turning off your own 2FA within 15 minutes | 15 minutes |
 
@@ -81,7 +81,7 @@ From then on, sign-in asks for a code after the password. A code is accepted onl
 
 The TOTP secret is stored unencrypted in the database. Protect the database file and its backups.
 
-Sign-ins through SSO providers don't ask for the Dockmesh second factor. See [SSO](/docs/features/sso/#security-notes).
+LDAP sign-ins ask for the code as well, because the directory only checks a password. Since v0.6.5 this also applies to LDAP users who turned 2FA on earlier. Sign-ins through OIDC, SAML and OAuth2 don't ask for the Dockmesh second factor. See [SSO](/docs/features/sso/#security-notes).
 
 ## Sign-in options that don't exist
 

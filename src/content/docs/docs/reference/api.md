@@ -1,7 +1,7 @@
 ---
 title: REST API
 description: How to authenticate against the Dockmesh REST API, pick a host, follow operations, open WebSocket streams, read errors and stay within the rate limits.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-26T10:12:19Z
 ---
 
 The web UI is a client of the same REST API you can call yourself. Everything is JSON over HTTP under `/api/v1` on the server's HTTP port (8080 by default). This page covers the parts that apply to every endpoint. For the endpoints themselves, use the OpenAPI spec the server ships.
@@ -47,7 +47,7 @@ curl -s -X POST https://dockmesh.example.com/api/v1/auth/mfa \
   -d '{"mfa_token":"...","code":"123456"}'
 ```
 
-The MFA token is valid for five minutes. `code` accepts a TOTP code or a recovery code.
+`POST /api/v1/auth/ldap/{slug}/login` answers the same way. The MFA token is valid for five minutes. `code` accepts a TOTP code or a recovery code.
 
 ### Sessions, refresh and logout
 
