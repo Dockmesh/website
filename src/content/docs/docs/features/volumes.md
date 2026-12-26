@@ -1,7 +1,7 @@
 ---
 title: Volumes
 description: List and inspect Docker volumes, browse their files read-only, and create, remove or prune them.
-lastUpdated: 2026-12-16T09:00:13Z
+lastUpdated: 2026-12-26T10:12:15Z
 ---
 
 The **Volumes** tab on the **Resources** page lists the Docker volumes on the host selected in the host switcher, or on every host with **All hosts**. Bind mounts are not volumes and do not appear here; you see them on the container page under **Mounts**.
@@ -41,7 +41,9 @@ Every path stays inside the volume. A requested path that would leave the volume
 
 Every directory listing and every file read is written to the audit log with the path and the host.
 
-Dockmesh's own volumes can only be browsed, backed up and restored into by an admin: `dockmesh-caddy-data` holds the proxy's ACME account and TLS private keys, `dockmesh-caddy-config` the proxy's full config with its credentials, and `dockmesh-agent` an agent's client certificate.
+Dockmesh's own volumes can only be browsed, removed, backed up, migrated and restored into by an admin. These are `dockmesh-caddy-data` (the proxy's ACME account and TLS private keys), `dockmesh-caddy-config` (the proxy's full config with its credentials), `dockmesh-agent` (an agent's client certificate) and every volume that a Dockmesh container on the host mounts, for example the data volume of a server that runs in a container. The archives of such backups are for admins as well. While Dockmesh can't list a host's containers, it refuses these actions on that host's volumes to everyone but admins.
+
+A backup job over such a volume runs only if an admin saved it last. Otherwise the run fails and admins get a notice; if the job is wanted, an admin opens it and saves it.
 
 ## Creating a volume
 
