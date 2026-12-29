@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
 description: Symptoms, causes and fixes for the problems Dockmesh admins run into most often.
-lastUpdated: 2026-12-15T09:31:25Z
+lastUpdated: 2026-12-27T15:00:29Z
 ---
 
 Each entry starts with the symptom as you see it, an error message or a behaviour, followed by the cause and the fix. Most fixes start with a log, so read the first section even if your problem is somewhere else.
@@ -110,6 +110,8 @@ sudo -u dockmesh dockmesh admin create --username <name> --role admin
 sudo systemctl restart dockmesh
 ```
 
+If the server runs in a container, use [the container commands](/docs/admin/users/#get-back-in-from-the-server).
+
 Then correct the provider under **Settings → Authentication** (for SAML, turn on **The identity provider sends all groups in one value** if your IdP does that). The SSO users get their mapped roles back at their next sign-in. See [Roles from groups](/docs/features/sso/#roles-from-groups).
 
 ### "This account is locked. Try again in 15 minutes."
@@ -148,7 +150,7 @@ Deploy errors come back as the response message and show up in the stack page. D
 
 **Cause:** `compose.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` or a `compose.<env>.yaml` override file on disk differ from what Dockmesh last wrote, for example after editing them over SSH or a `git pull` in the stack directory. The deploy is refused with HTTP 409 and code `modified_outside` (`stack files changed outside Dockmesh; review the files and confirm the deploy`). Migrations, scaling, rolling updates and image updates of the stack's containers are refused the same way, and the auto-scaler pauses the stack.
 
-**Fix:** open the files and check the changes. If they are intended, click **Deploy anyway** in the dialog; that records the files as reviewed. API clients send the request again with `?confirm_external=1`.
+**Fix:** open the files and check the changes. If they are intended, click **Deploy anyway** in the dialog; that records the files as reviewed. API clients send the request again with `?confirm_external=<confirm_token>`, the token from the 409 answer. It confirms exactly the files that answer listed: if one changes again in between, the request is refused once more with the new list.
 
 ### "port already in use on the target host — pick a different host port (see compose.yaml ports:) or stop whatever is bound to it"
 
@@ -244,9 +246,9 @@ A scheduled backup of an agent host that isn't connected waits up to 5 minutes f
 
 ### Compose options are ignored
 
-**Cause:** Dockmesh doesn't run `docker compose`. It reads the file with compose-go and creates containers through the Docker API, and supports only a subset of service fields. Fields such as `devices`, `extra_hosts`, `dns`, `ulimits`, `logging`, `secrets` and `configs` are left out. The stack page and every deploy list them by service.
+**Cause:** The host deploys with the Classic [compose engine](/docs/concepts/stacks/#compose-engine), which supports only a subset of service fields. Fields such as `devices`, `extra_hosts`, `dns`, `ulimits`, `logging`, `secrets` and `configs` are left out. The stack page and every deploy list them by service.
 
-**Fix:** see what each one means in [Compose fields that are ignored](/docs/concepts/stacks/#compose-fields-that-are-ignored) and move the setting into the image or a different construct.
+**Fix:** switch the host to the Compose engine, or see what each one means in [Compose fields that are ignored](/docs/concepts/stacks/#compose-fields-that-are-ignored) and move the setting into the image or a different construct.
 
 ### "compose file can't be deployed"
 

@@ -1,7 +1,7 @@
 ---
 title: Git sources
 description: Keep a stack's compose.yaml and .env in sync with a Git repository, by polling, on demand or through a push webhook.
-lastUpdated: 2026-12-24T16:04:31Z
+lastUpdated: 2026-12-26T13:25:40Z
 ---
 
 A git source binds one stack to a branch of a Git repository. Dockmesh clones the repository, copies the compose file into the stack directory and, if you turn it on, deploys the stack whenever a new commit arrives.
@@ -48,7 +48,7 @@ The stack's **Settings** tab shows the repository, branch and path, whether it d
 
 ### Paths stay inside the repository
 
-The clone is read through a directory handle that cannot leave it. A **Path in repo** that leads outside the repository is rejected, and a symlink in the repository that points outside the clone is skipped with a warning in the server log. Symlinks to files inside the clone are copied as the files they point to. The stack directory is written the same way, so a symlink that a container left in a bind-mounted part of the stack directory can't redirect the copy elsewhere; a link in place of a file is replaced by the repository's file, with a notice.
+The clone is read through a directory handle that cannot leave it. A **Path in repo** that leads outside the repository is rejected, and a symlink in the repository that points outside the clone is skipped with a warning in the server log. Symlinks to files inside the clone are copied as the files they point to. The stack directory is written the same way, so a symlink that a container left in a bind-mounted part of the stack directory can't redirect the copy elsewhere; a link in place of a file is replaced by the repository's file, with a notice. A sync stops while a stack file is a link that has to be confirmed first; see [Deploying and stopping](/docs/features/stacks/#deploying-and-stopping).
 
 The repository still decides what runs: its compose file, and any build context or config file it ships, end up on the host. Only connect repositories whose push access you control.
 
@@ -67,6 +67,8 @@ When a sync added keys, the stack page shows **Env drift from the last sync** wi
 
 Every 30 seconds Dockmesh checks which sources are due and syncs them. A source is due when its poll interval has passed since the last sync attempt. Sources with poll interval `0` are never polled; they sync only through the webhook or **Sync now**.
 
+A clone or fetch that takes longer than 10 minutes is stopped, and the stack shows `the git server took too long to answer` as its last sync error. Stacks are synced one after another, but one that takes longer than 10 seconds, for example because its git server does not answer, does not hold up the others.
+
 > **Note:** Up to v0.4, a poll interval of `0` was saved as 300 seconds. If you meant to turn polling off on an existing source, edit it and set `0` again.
 
 ## Auto-deploy
@@ -75,10 +77,11 @@ The last synced commit is stored in the database, not taken from the clone in `g
 
 With **Auto-deploy on new commits** on, every sync that pulls a new commit deploys the stack, like a manual **Deploy** with these differences:
 
-- It runs on the host the stack is deployed on. A stack that was never deployed is deployed on the host it was created for. If it has none, the auto-deploy fails with `the stack has no host yet`; deploy it once by hand. A stack created from Git with auto-deploy on and no host chosen gets the server host.
+- It runs on the host the stack is deployed on. A stack that was never deployed is deployed on the host it was created for. If it has none, the auto-deploy fails with `the stack has no host yet`; deploy it once by hand. A stack created from Git with auto-deploy on and no host chosen gets the server host. See [Stacks without a recorded host](/docs/concepts/stacks/#stacks-without-a-recorded-host) for stacks from before 0.7.0.
 - Every image is pulled again, also on agent hosts, so a new image pushed under the same tag is picked up.
 - Global environment variables and the stack's default environment override are applied. If the override file was added or changed since the last manual deploy, the auto-deploy fails with `environment override changed since the last manual deploy`; deploy once by hand after you add or change an override.
-- If another operation (a deploy, scaling, a rolling update or an image update) is changing the stack, the auto-deploy waits up to 10 minutes for it to finish, then fails with `stack <name> is busy`.
+- A stack that mounts one of [Dockmesh's own volumes](/docs/features/volumes/) is deployed only if an admin was the last to deploy it by hand and its containers mount that volume already. Otherwise the auto-deploy fails and names the volume.
+- If another operation (a deploy, scaling, a rolling update or an image update) is changing the stack, the auto-deploy waits up to 2 minutes for it to finish. After that the commit stays pending, and it is deployed as soon as the stack is free.
 - The deployment record and the stack's **History** are updated (marked as a git deploy, with the commit SHA), and the result is sent to the notification bell.
 
 A failed auto-deploy does not fail the sync: the new files are in place, and the error is in the notification and in **History**.
@@ -101,7 +104,7 @@ It needs no Dockmesh sign-in. Add it as a push webhook in your Git host with the
 
 The webhook only works when the source has a webhook secret. Without one, and for an unknown stack or a wrong signature, the endpoint answers `401` with `webhook rejected`, so it does not reveal which stacks exist. While any source has no secret, admins see the notice **Git webhooks disabled: no webhook secret**, and the stack page shows **Git webhook disabled**. Polling and **Sync now** keep working without a secret.
 
-A valid request returns `202` (`{"status":"sync queued"}`) and the sync runs in the background, for up to 10 minutes. Deliveries that arrive while a webhook sync of the same stack runs are combined into one more sync afterwards, so replayed deliveries can't pile up syncs or deploys. The request body is read up to 1 MiB. If pushes do not show up, check the last sync error on the stack page and in the server log.
+A valid request returns `202` (`{"status":"sync queued"}`) and the sync runs in the background, for up to 15 minutes. Deliveries that arrive while a webhook sync of the same stack runs are combined into one more sync afterwards, so replayed deliveries can't pile up syncs or deploys. The request body is read up to 1 MiB. If pushes do not show up, check the last sync error on the stack page and in the server log.
 
 ## Deleting a stack
 

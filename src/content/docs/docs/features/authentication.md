@@ -1,7 +1,7 @@
 ---
 title: Authentication
 description: Local sign-in, password policy, lockout and rate limits, sessions, two-factor authentication, trusted proxies and invites in Dockmesh.
-lastUpdated: 2026-12-26T10:12:19Z
+lastUpdated: 2026-12-26T11:04:47Z
 ---
 
 Dockmesh has its own user accounts with passwords, and can also sign users in through [SSO providers](/docs/features/sso/). The instance-wide settings described here are under **Settings → Authentication** (needs Settings & audit: Manage on everything). Each user manages their own password, 2FA and sessions on the **My account** page, from the user menu at the bottom of the sidebar.

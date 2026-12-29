@@ -1,7 +1,7 @@
 ---
 title: dmctl
 description: Reference for dmctl, the command-line client that talks to a Dockmesh server over its REST API.
-lastUpdated: 2026-12-03T17:01:36Z
+lastUpdated: 2026-12-18T14:50:39Z
 ---
 
 `dmctl` is a small client for a running Dockmesh server. It calls the same REST API as the web UI, with a user session or an API token, so it can run anywhere that reaches the server: your workstation, a CI runner, the server itself. Server-side maintenance (restore, CA rotation, user unlock) is done with the `dockmesh` binary on the server host, see [dockmesh commands](/docs/reference/dockmesh-cli/).
@@ -99,8 +99,9 @@ Requests time out after 60 seconds, except `stacks deploy`, which waits as long 
 | `stacks status <name>` | none | `GET /stacks/{name}/status` | `stacks.view` |
 | `stacks logs <name>` | `--service`, `--tail` (100), `-f`/`--follow` | status + log WebSocket | `stacks.view`, `containers.logs` |
 | `stacks adopt [path]` | see below | `GET /stacks/discovered`, `POST /stacks/adopt` | `stacks.view`, `stacks.adopt` |
+| `stacks hostless` | none | `GET /stacks` | `stacks.view` |
 
-`stacks list` prints name, host and deployment status. `stacks get` prints `compose.yaml` and `.env`; the `.env` part is only there when you may deploy the stack or hold the **See environment values** extra on it. `stacks deploy` uses the override `compose.<NAME>.yaml` when `--environment` is set, otherwise the stack's default override; dependencies are deployed first. The command waits until the server has finished the deploy. If the stack's files were changed outside Dockmesh, the deploy is refused until you confirm the change in the UI. `stacks logs` reads the first container of each service and prefixes lines with `[service]` when there is more than one; without `--follow` it prints the last lines and exits.
+`stacks list` prints name, host and deployment status. `stacks hostless` prints the [stacks left without a host](/docs/concepts/stacks/#stacks-without-a-recorded-host) at the upgrade, why, and the hosts involved; deploy each once with `dmctl --host <host-id> stacks deploy <name>`. `stacks get` prints `compose.yaml` and `.env`; the `.env` part is only there when you may deploy the stack or hold the **See environment values** extra on it. `stacks deploy` uses the override `compose.<NAME>.yaml` when `--environment` is set, otherwise the stack's default override; dependencies are deployed first. The command waits until the server has finished the deploy. If the stack's files were changed outside Dockmesh, the deploy is refused until you confirm the change in the UI. `stacks logs` reads the first container of each service and prefixes lines with `[service]` when there is more than one; without `--follow` it prints the last lines and exits.
 
 `stacks adopt` takes over a compose project that is already running, without restarting its containers. It looks for the compose file in `path` (default `.`), finds the running project on the target host by its `com.docker.compose.project` label, packs the directory into a bundle and uploads it. Without `--host` the stack is bound to the host the project was found on.
 
@@ -113,6 +114,16 @@ Requests time out after 60 seconds, except `stacks deploy`, which waits as long 
 | `--max-size` | `104857600` | Maximum uncompressed bundle size in bytes |
 
 Containers keep running after adoption, but the next deploy from Dockmesh recreates all of them. See [Stacks](/docs/features/stacks/#adopting-a-running-project).
+
+## hosts
+
+`host` works as an alias.
+
+| Command | Flags | Calls | Needs |
+|---|---|---|---|
+| `hosts engine-check [host-id]` | none | `GET /hosts/{id}/compose-engine/check` | `hosts.view` on the host |
+
+`hosts engine-check` checks the host given as argument, else `--host`, else the server's own. It prints, per stack of the host you may view, what its first deploy with the Compose engine would change: settings that start to apply, refused fields, replica counts that stay, and for stacks on the old `.env` reading the keys that read differently (names only). It changes nothing. See [Switch to the Compose engine](/docs/operations/compose-engine/#check-before-switching).
 
 ## containers
 

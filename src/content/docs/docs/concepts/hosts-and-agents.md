@@ -1,7 +1,7 @@
 ---
 title: Hosts and agents
 description: The difference between the local host and remote hosts, how agents enroll and stay connected, and which features work on remote hosts.
-lastUpdated: 2026-12-03T17:01:36Z
+lastUpdated: 2026-12-18T16:43:29Z
 ---
 
 A host is a Docker engine that Dockmesh manages. There are two kinds:
@@ -64,7 +64,7 @@ These work on the local host only:
 |---|---|
 | Rolling updates | Returns an error. |
 | Stack cleanup (preview and delete of leftover resources) | Returns an error. |
-| Image update detection and one-click update | Covers local containers only. |
+| One-click image update | Covers local containers only; update checks cover every host. |
 | Live deploy progress | Not reported; you see the result when the deploy finishes. |
 
 Stack migration moves the stack definition and redeploys it on the target host. Its named volumes are copied to the target host. See [Migration and drain](/docs/features/migration-and-drain/).

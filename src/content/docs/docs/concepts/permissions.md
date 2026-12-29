@@ -1,7 +1,7 @@
 ---
 title: Permissions
 description: How access works in Dockmesh - roles as a level per area plus extras, assignments of a role on a scope, the built-in roles, API tokens and identity provider groups.
-lastUpdated: 2026-12-04T22:40:36Z
+lastUpdated: 2026-12-27T15:00:29Z
 ---
 
 Access in Dockmesh comes from **assignments**. An assignment gives a user a **role** on a **scope**: everything, one host, all hosts with a host tag, one stack, or one Docker Swarm cluster. A user can have several assignments; they add up, and none of them can take away what another gives. Roles, custom roles and assignments are part of the open-source build.
@@ -14,12 +14,13 @@ A role picks one level per area. Levels are cumulative: Deploy includes Operate 
 
 | Area | Levels | What each level adds |
 |---|---|---|
-| Stacks | None, View, Operate, Deploy, Manage | View: stacks, services and compose, logs, templates. Operate: stop stacks, start, stop and restart their containers. Deploy: deploy and redeploy, edit compose and `.env`, roll back to an earlier deploy, deploy from a template. Manage: create and delete stacks, migrate to another host, adopt existing containers, connect git repositories, create, edit and delete templates |
+| Stacks | None, View, Operate, Deploy, Manage | View: stacks, services and compose, logs, templates. Operate: stop stacks, start, stop and restart their containers. Deploy: deploy and redeploy, edit compose and `.env`, roll back to an earlier deploy, deploy from a template; reaches the whole host, because a compose file can mount any host directory. Manage: create and delete stacks, migrate to another host, adopt existing containers, connect git repositories, create, edit and delete templates |
 | Containers | None, View, Operate, Manage | View: containers and their metrics, logs. Operate: start, stop, restart, pause. Manage: remove containers, update and roll back images |
 | Images, volumes, networks & registries | None, View, Manage | View: images, volumes, networks, the registry list. Manage: pull, remove and prune, create volumes and networks, vulnerability scans, add, edit and remove registries |
-| Hosts | None, View, Manage | View: hosts and host metrics. Manage: add and revoke hosts, edit host tags, drain hosts (needs Hosts: Manage on everything, and Stacks: Manage on the stacks and their targets) and upgrade agents |
+| Hosts | None, View, Manage | View: hosts and host metrics. Manage: add and revoke hosts, edit host tags, choose the compose engine, drain hosts (needs Hosts: Manage on everything, and Stacks: Manage on the stacks and their targets), set Swarm nodes to active, pause or drain (on the cluster), join hosts to a Swarm as workers, remove workers and rotate the join tokens (needs Hosts: Manage on everything) and upgrade agents |
+| Swarm secrets & configs | None, View, Manage | View: names, versions and the services that use the secrets and configs of a [Swarm cluster](/docs/features/swarm/#secrets-and-configs), never a value; using Swarm secrets and configs in a stack deploy, which together with Stacks: Deploy lets a user read their values by mounting them. Manage: create, push, copy, rotate and delete the secrets and configs of the cluster page (`secrets.manage`, `configs.manage`). Only on a cluster or on everything; a role on a node's host grants none of it |
 | Proxy | None, View, Manage | View: routes and certificates. Manage: add, edit and delete routes, start and stop the proxy |
-| Backups | None, View, Operate, Manage | View: jobs, runs and targets. Operate: run jobs now, restore a run. Manage: create and edit jobs and targets |
+| Backups | None, View, Operate, Manage | View: jobs, runs and targets. Operate: run jobs now, restore a run. Manage: create and edit jobs and targets, which [gives access to everything in the backups](/docs/operations/backups/#permissions), also without the download extra |
 | Alerts | None, View, Manage | View: rules and alert history. Manage: rules and notification channels |
 | Users & roles | None, View, Manage | View: users, roles and assignments. Manage: invite, edit and remove users, edit roles and assignments, revoke other users' API tokens |
 | Settings & audit | None, Metrics, View, Manage | Metrics: the Prometheus `/metrics` scrape. View: also the audit log. Manage: instance settings, sign-in and identity providers, audit retention, export and webhook, update checks, rotating the encryption key, restoring a system backup |
@@ -33,18 +34,22 @@ On top of the levels, a role can hold **extras**. No level includes them:
 | **See environment values (inspect, .env)** | Environment values in container inspect and a stack's `.env`. Stacks: Deploy shows a stack's `.env` too |
 | **Download backup archives** | Download decrypted backup archives |
 | **Export the backup encryption key** | Export the key that decrypts every backup. Only on an assignment on everything |
+| **Read Swarm config contents** | The content of a Swarm config on the cluster page. Configs are readable by anyone with Docker access; use secrets for sensitive values |
+| **Manage DNS credentials and certificate keys of the proxy** | Add, change, test and remove the DNS provider credentials of the [DNS challenge](/docs/features/reverse-proxy/#dns-challenge-dns-01), and upload, replace and delete [own certificates](/docs/features/reverse-proxy/#own-certificates) with their private keys. Only on an assignment on everything |
 
 ### Built-in roles
 
 | Role | Levels | Extras |
 |---|---|---|
-| Admin | every area at its top level | all five |
-| Host Admin | Stacks, Containers, Images/volumes/networks & registries, Hosts, Proxy, Backups, Alerts: Manage; Settings & audit: View | terminal, files, environment values, download backups |
-| Deployer | Stacks: Deploy; Containers: Operate; Images/volumes/networks & registries, Hosts, Proxy, Backups, Alerts: View | none |
-| Operator | Stacks, Containers: Operate; Images/volumes/networks & registries, Hosts, Backups, Alerts: View | terminal |
+| Admin | every area at its top level | all seven |
+| Host Admin | Stacks, Containers, Images/volumes/networks & registries, Hosts, Swarm secrets & configs, Proxy, Backups, Alerts: Manage; Settings & audit: View | terminal, files, environment values, download backups, read Swarm config contents |
+| Deployer | Stacks: Deploy; Containers: Operate; Images/volumes/networks & registries, Hosts, Swarm secrets & configs, Proxy, Backups, Alerts: View | none |
+| Operator | Stacks, Containers: Operate; Images/volumes/networks & registries, Hosts, Swarm secrets & configs, Backups, Alerts: View | terminal |
 | Viewer | every area except Users & roles: View | none |
 
 Built-in roles can't be changed. **Duplicate** one, or click **New role**, to make a custom role.
+
+**Stacks: Deploy is as powerful as root on the host.** A compose file can mount any host directory, run `privileged` or use `network_mode: host`, and on hosts with the [Compose engine](/docs/concepts/stacks/#compose-engine) also `devices`, `pid: host` or `gpus`. Give this level, and write access to a git repository that deploys on its own, only to people you would give a root shell there.
 
 ### Permission keys
 
@@ -63,7 +68,9 @@ Other pages, API error messages and `dmctl whoami -o json` name single permissio
 | `images.view`, `volumes.view`, `networks.view`, `registries.view` | Images, volumes, networks & registries: View |
 | `images.create`, `images.delete`, `images.scan`, `volumes.create`, `volumes.delete`, `networks.create`, `networks.delete`, `registries.create`, `registries.update`, `registries.delete` | Images, volumes, networks & registries: Manage |
 | `hosts.view` | Hosts: View |
-| `hosts.create`, `hosts.update`, `hosts.delete`, `hosts.tag`, `clusters.create` | Hosts: Manage |
+| `hosts.create`, `hosts.update`, `hosts.delete`, `hosts.tag`, `clusters.create`, `clusters.nodes` | Hosts: Manage |
+| `secrets.view`, `configs.view` | Swarm secrets & configs: View |
+| `secrets.manage`, `configs.manage` | Swarm secrets & configs: Manage |
 | `proxy.view` | Proxy: View |
 | `proxy.create`, `proxy.update`, `proxy.delete` | Proxy: Manage |
 | `backups.view` | Backups: View |
@@ -81,6 +88,8 @@ Other pages, API error messages and `dmctl whoami -o json` name single permissio
 | `containers.env` | extra **See environment values (inspect, .env)** |
 | `backups.download` | extra **Download backup archives** |
 | `backups.key_export` | extra **Export the backup encryption key** |
+| `configs.read` | extra **Read Swarm config contents** |
+| `proxy.dns.manage`, `proxy.certs.manage` | extra **Manage DNS credentials and certificate keys of the proxy** ([DNS challenge](/docs/features/reverse-proxy/#dns-challenge-dns-01), [own certificates](/docs/features/reverse-proxy/#own-certificates)) |
 | `tokens.view`, `tokens.create`, `tokens.delete`, `system.view` | every signed-in user and API tokens without a restriction (own tokens, server status); a token restricted to a role gets them only when that role is Admin on everything |
 
 ## Scopes
@@ -91,9 +100,9 @@ Other pages, API error messages and `dmctl whoami -o json` name single permissio
 | Host | one host, its containers, images, volumes, networks and stacks |
 | Host tag | every host carrying the tag, now and later |
 | Stack | one stack. Stack names are unique; a stack scope with a host covers the stack while it runs there (it stops applying when the stack is migrated to another host), one without a host covers it anywhere, also before it is deployed |
-| Cluster | one Docker Swarm cluster itself: it lists the cluster and its node list with Hosts: View, its services and tasks with Stacks: View, its overlay networks with Networks: View, its topology with Networks: View and Stacks: View, its service logs with `containers.logs` (Containers: View or Stacks: View), and its stack volumes per node with Volumes: View and Hosts: View. Stacks: Operate, Deploy and Manage on a cluster cover the stacks on it ([Docker Swarm](/docs/features/swarm/#permissions)). It does not cover the hosts that are its nodes or their containers; give those a host or host tag assignment. A host or host tag assignment never covers the cluster. Offered once a cluster exists ([Docker Swarm clusters](/docs/features/multi-host/#docker-swarm-clusters)). Deleting the cluster deletes the assignments, group mappings and invite scopes on it and revokes tokens restricted to it |
+| Cluster | one Docker Swarm cluster itself: it lists the cluster and its node list with Hosts: View, its services and tasks with Stacks: View, its overlay networks with Networks: View, its secrets and configs with Swarm secrets & configs: View, its topology with Networks: View and Stacks: View, its service logs with `containers.logs` (Containers: View or Stacks: View), and its stack volumes per node with Volumes: View and Hosts: View. Stacks: Operate, Deploy and Manage on a cluster cover the stacks on it ([Docker Swarm](/docs/features/swarm/#permissions)). It does not cover the hosts that are its nodes or their containers; give those a host or host tag assignment. A host or host tag assignment never covers the cluster. Offered once a cluster exists ([Docker Swarm clusters](/docs/features/multi-host/#docker-swarm-clusters)). Deleting the cluster deletes the assignments, group mappings and invite scopes on it and revokes tokens restricted to it; while it has stored secret or config values, it also needs Swarm secrets & configs: Manage on the cluster |
 
-Proxy, alert rules and notification channels, users and roles, settings, the audit log and the `/metrics` scrape are instance-wide. Only an assignment on **everything** grants them; a narrower assignment of the same role does not. Editing host tags, adding new hosts, adding, editing and removing registries, creating, editing and deleting templates, other users' API tokens and the backup key are instance-wide for the same reason. Alert history, the registry list and hosts follow the scope.
+Proxy, alert rules and notification channels, users and roles, settings, the audit log and the `/metrics` scrape are instance-wide. Only an assignment on **everything** grants them; a narrower assignment of the same role does not. Editing host tags, adding new hosts, creating Swarm clusters and joining hosts to them, adding, editing and removing registries, creating, editing and deleting templates, other users' API tokens and the backup key are instance-wide for the same reason. Alert history, the registry list and hosts follow the scope.
 
 Changing the **Base URL** in Settings needs Users & roles: Manage on everything in addition to Settings & audit: Manage, because invite links and SSO callback URLs are built from it. Every change is written to the audit log with the old and the new address. Changing the **Agent public URL** needs Hosts: Manage on everything as well, because every install command is built from it.
 

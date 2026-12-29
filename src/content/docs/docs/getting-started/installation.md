@@ -1,7 +1,7 @@
 ---
 title: Installation
 description: Install the Dockmesh server with the installer script, by hand, or from source.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-24T22:24:49Z
 ---
 
 The recommended path is the installer script on a Linux host that already runs Docker. It installs the binaries, creates a service account and a systemd unit, starts the server and hands you over to a setup wizard in the browser.
@@ -102,7 +102,6 @@ curl -fsSL https://get.dockmesh.dev | sudo DOCKMESH_NO_SCANNER=1 bash
 | Variable | Default | Effect |
 |---|---|---|
 | `DOCKMESH_VERSION` | latest release | Release tag to install, e.g. `v0.5.3`; same as `--version v0.5.3` after `bash -s --`. Pre-releases are only installed when named. |
-| `DOCKMESH_CHANNEL` | `stable` | Deprecated, removed in 0.7.0: `testing` also considers pre-releases when resolving "latest" and prints a warning. Name the pre-release with `--version` instead. |
 | `DOCKMESH_INSTALL_DIR` | `/usr/local/bin` | Where `dockmesh`, `dmctl` and `grype` go. |
 | `DOCKMESH_ASSET_DIR` | `<install dir>/../share/dockmesh` | Where the agent installer and agent binaries go. |
 | `DOCKMESH_DATA_DIR` | unset | On an upgrade, the data root of the earlier install, if the script can't find it at the default places; it must match the config the script finds. Not used on a new Linux install. |
@@ -130,7 +129,7 @@ Every step is described in [Set up the server](/docs/install/setup/), including 
 
 ## Install without a browser
 
-For Ansible, cloud-init and other installs without a browser, put the wizard's answers into a [setup file](/docs/install/setup/#setup-file) and hand it to the installer with `DOCKMESH_SETUP_FILE=<file>`. `dockmesh init` still works as a wrapper on `setup apply`, prints a deprecation warning and goes away in 0.7.0.
+For Ansible, cloud-init and other installs without a browser, put the wizard's answers into a [setup file](/docs/install/setup/#setup-file) and hand it to the installer with `DOCKMESH_SETUP_FILE=<file>`.
 
 ## Manual install from a release archive
 

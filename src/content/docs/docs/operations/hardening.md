@@ -1,7 +1,7 @@
 ---
 title: Security hardening
 description: A checklist for running Dockmesh on a network where not everyone is trusted, and every outbound connection the server and the agent make.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-24T22:24:49Z
 ---
 
 Dockmesh talks to the Docker socket, and access to the Docker socket amounts to root on the host. Anyone who controls Dockmesh controls every host it manages. Work through this list once after installing, and again when you add users or hosts.
@@ -82,7 +82,7 @@ The push webhook of a git-backed stack only works with a webhook secret of at le
 
 ## Agents
 
-- The install command downloads the installer and the agent binary from the agent port and pins the agent listener's public key, so a wrong server stops curl before the script runs. Commands created by earlier versions (`<base-url>/install/agent.sh?token=…`) still work but fetch the script from the base URL: with an `http://` base URL, run those only from a trusted network, or copy a new command from **Hosts → Add host**.
+- The install command downloads the installer and the agent binary from the agent port and pins the agent listener's public key, so a wrong server stops curl before the script runs. Commands created before 0.6.0, which fetched the script from the base URL, stop with a message since 0.7.0.
 - The agent enrolls over HTTPS on the agent port and checks the server's certificate against the pinned CA fingerprint. It refuses plain-HTTP enrollment unless started with `--insecure-enroll` (or `DOCKMESH_INSECURE_ENROLL=true`); use that only in an isolated lab.
 - Enrollment tokens expire after 1 hour (`DOCKMESH_AGENT_ENROLL_TOKEN_TTL`, a Go duration such as `4h`). Treat an install command like a password until then, and revoke hosts you never finished enrolling.
 - Managed agents install only releases with a valid signature, through a root updater that rolls back when the new version doesn't connect. Legacy agents check only the SHA-256 the server sends; [move them](/docs/features/multi-host/#legacy-layout).
@@ -121,7 +121,7 @@ Dockmesh sends no telemetry. Everything below is a connection the server, the ag
 |---|---|---|---|
 | Release check | `api.github.com` (latest Dockmesh release) and `github.com/Dockmesh/dockmesh/releases/download/…` (its `release-manifest.json`) | 30 seconds after start, then every 2 hours by default (15 minutes to 7 days), and on **Check now** | **Settings → Updates**: switch off **Check for updates**. **Check now** still works |
 | Release downloads | `github.com/Dockmesh/dockmesh/releases/download/…` | **Update now**, and once per version when managed agents are upgraded | Don't use **Update now**; place the [agent release files](/docs/operations/upgrade/#upgrading-agents) by hand |
-| Image update checks | the registry of every image a running container on the server uses, through the server's Docker daemon, with credentials from **Registries** | every 30 minutes | Can't be turned off. Agent hosts aren't checked |
+| Image update checks | from the server: the registry of every image a running container or Swarm service on any host uses (HEAD requests over HTTPS, plus a GET of the image index for multi-arch images and of the registry's token service), with credentials from **Registries**; a registry the server can't connect to is asked by the host's Docker daemon instead | every 30 minutes, and on **Check now** | Can't be turned off |
 | Update details | `hub.docker.com` (tag and description) and `api.github.com` (the project's latest release) for Docker Hub images | when you open a container's updates | Don't open it |
 | Image pulls | registries, through the Docker daemon of the host | deploys, **Pull**, image updates; helper images `alpine` and `busybox` from Docker Hub for volume backups, browsing and copies, and for deleting stack data owned by another user; the Caddy image when the proxy is enabled | Mirror the images and use a registry you control. Helper images are pinned by digest, so a release that changes one needs the new digest on the host before the first backup, browse or copy; a copy loaded with `docker load` may not carry its digest and then doesn't count |
 | Registry test login | the registry, through the server's Docker daemon | when you click **Test login** or **Test connection** under **Registries** | Don't test |

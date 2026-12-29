@@ -1,7 +1,7 @@
 ---
 title: First steps
 description: Sign in, find your way around, deploy a first stack, look at its containers and logs, invite a user, add a host and set up a backup.
-lastUpdated: 2026-12-15T09:31:25Z
+lastUpdated: 2026-12-24T22:24:49Z
 ---
 
 This page walks through a fresh install from first sign-in to a backed-up stack. It assumes the server is running on `https://<host>:8080` (see [Installation](/docs/getting-started/installation/)).
@@ -13,7 +13,7 @@ How you get the first admin account depends on how you installed:
 | Install method | First admin |
 |---|---|
 | Installer script | You created it in the setup wizard at `/setup`. It takes you to the sign-in page at the base URL when it is done. |
-| Setup file (`DOCKMESH_SETUP_FILE`, `setup apply`, `init`) | The admin named in the file; `init --yes` wrote the generated password to the file it names (`/root/dockmesh-admin-password` by default). |
+| Setup file (`DOCKMESH_SETUP_FILE`, `setup apply`) | The admin named in the file. Installs made with `dockmesh init --yes` before 0.7.0: the generated password is in the file it named (`/root/dockmesh-admin-password` by default). |
 | From source | You created it with `./dockmesh admin create --username <name> --role admin` before the first start, or in the setup wizard at `/setup`. |
 
 If you lose the admin password, reset it on the server:
@@ -69,7 +69,7 @@ Instead of pasting YAML you can use **Import from docker run** to convert a `doc
 
 ## Deploy
 
-On the stack's page, click **Deploy**. Dockmesh first pulls every image that is not on the host yet, plus images of services with `pull_policy: always`. If a pull fails for an image that isn't cached, it aborts before touching any container; if a cached copy exists, it logs a warning and uses that. It then recreates every service's container, dependencies (`depends_on`) first and otherwise in alphabetical order, and waits for each to become healthy (or, without a healthcheck, to stay up for a few seconds). Every deploy recreates all containers of the stack, even when nothing changed.
+On the stack's page, click **Deploy**. Dockmesh first pulls every image that is not on the host yet, plus images of services with `pull_policy: always`. If a pull fails for an image that isn't cached, it aborts before touching any container; if a cached copy exists, it logs a warning and uses that. It then creates the containers, dependencies (`depends_on`) first, and waits for each to become healthy (or, without a healthcheck, to stay up for a few seconds). Later deploys only replace the containers of services that changed; hosts with the Classic [compose engine](/docs/concepts/stacks/#compose-engine) replace all of them.
 
 With the example above, `http://<host>:8081` now shows the nginx welcome page. If the host port is already taken, the deploy fails with a "port already in use" error.
 

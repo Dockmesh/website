@@ -1,10 +1,10 @@
 ---
 title: Stacks
 description: How Dockmesh stores stacks as Compose files on disk, what it keeps in the database, and exactly what a deploy does with your compose.yaml.
-lastUpdated: 2026-12-16T10:13:13Z
+lastUpdated: 2026-12-27T15:00:29Z
 ---
 
-A stack is one Compose project: a directory under the stacks root with a `compose.yaml` in it. The directory name is the stack name and the Compose project name, so every container Dockmesh creates for the stack carries the label `com.docker.compose.project=<name>`.
+A stack is one Compose project: a directory under the stacks root with a `compose.yaml` in it. The directory name is the stack name and the Compose project name, so every container Dockmesh creates for the stack carries the label `com.docker.compose.project=<name>`. Labels starting with `com.docker.compose.` or `dockmesh.` are reserved, and a deploy refuses a compose file that sets one. Exceptions are the [`dockmesh.tunnel` labels](/docs/features/reverse-proxy/) of a service, and `com.docker.compose.project` and `com.docker.compose.service` with the value the container gets anyway.
 
 ## The filesystem is the source of truth
 
@@ -57,6 +57,21 @@ The deployment record is keyed by stack name, so a stack is deployed on exactly 
 
 The stack page deploys to the host selected in the host switcher. With **All hosts** selected it uses the host from the deployment record, or the host the stack was created for.
 
+### Stacks without a recorded host
+
+Since 0.6.2 Dockmesh has no host to deploy a stack without a recorded host to: Git auto-deploys fail and image updates are refused until someone deploys it once by hand. Before 0.6.2 such a stack counted as the server's. Stacks adopted on an agent before 0.6.2 and not deployed since are the usual case.
+
+When 0.7.0 or newer starts the first time, it lists the stacks that have no recorded host at that moment and looks for their containers on the server and on every agent. Only containers that Dockmesh deployed count, the ones labelled `dockmesh.managed=true` with the stack's name as compose project. A project of the same name started with the docker CLI does not count.
+
+- **On exactly one host, and the stack's last successful deploy in its deploy history was on that host:** that host is recorded for the stack. The audit log has an entry `stack.host_recorded`, and admins get a notice naming the stack and the host.
+- **Anything else** (several hosts, none, or last deployed elsewhere): nothing changes; deploy the stack once by hand on the host it belongs to. Labels can be set by anyone who controls a host's Docker daemon, so the server's own deploy history decides. Adopted stacks that Dockmesh never deployed have neither the label nor a history entry and stay in this group. A stack deleted or created again after the upgrade is a new stack and is left out.
+
+Dockmesh records a host only once every host was listed. While an agent is offline it waits and looks again when an agent connects, and every five minutes. A stack that gets a host in the meantime keeps it. Stacks created after the first successful start of the new version are never part of this.
+
+Admins get one notice, **Stacks without a host**, that lists every stack in the **Anything else** group with the reason: its containers run on several hosts, on none, on a host Dockmesh did not deploy it to last, or a host could not be listed (shown once Dockmesh has waited five minutes; it keeps looking).
+
+On the **Stacks** page the filter **Without a host** shows the same stacks, each with **Deploy once**: pick the host and the stack is deployed there like any other deploy, which needs `stacks.deploy` on that host. `dmctl stacks hostless` prints the same list. Once a stack is deployed or a host is chosen for it, it leaves the list for good; the notice closes when the list is empty.
+
 ## How a deploy reconciles
 
 Before a deploy, Dockmesh puts the global environment variables in front of the stack's `.env` (a key in the stack's `.env` wins) and, when an [environment override](#environment-overrides) is active, merges it into `compose.yaml`. The deploy itself runs the same steps on the server's host or inside the agent:
@@ -64,10 +79,41 @@ Before a deploy, Dockmesh puts the global environment variables in front of the 
 1. Write `compose.yaml` and the environment into a temporary staging directory and parse them with the Compose library (compose-go). The environment is used for `${VAR}` interpolation.
 2. Check the start order and the `depends_on` conditions. A file that can't be deployed as written is refused here, before anything changes.
 3. Pull images for all services. An image is pulled when it is missing locally, when the service sets `pull_policy: always`, or when a git auto-deploy forces it. If a pull fails for an image that is not cached, the deploy stops here and the running containers are not touched.
-4. Create missing project networks and volumes. Existing ones are left alone.
-5. For each service, dependencies first: create the new container, stop and remove the old one, then start the new one and wait for it to become healthy. If Docker refuses to create it, the old container keeps running. Services that don't depend on each other go in alphabetical order.
+4. Hand over to the host's [compose engine](#compose-engine), which creates missing networks and volumes and replaces containers, dependencies first. A new container is created before the old one is stopped; if Docker refuses to create it, the old container keeps running.
+5. Wait for the new containers to become healthy.
 
-Every deploy recreates every container in the stack, even when nothing changed. There is no config-hash comparison. Expect a short restart of each service on each deploy.
+### Compose engine
+
+Each host deploys with one of two engines. Choose it on the host's page, **Maintenance** tab, with the **Hosts: Manage** level on that host:
+
+| | Compose | Classic |
+|---|---|---|
+| What it is | The library behind `docker compose` | Dockmesh's earlier engine |
+| Default for | Installations that start with 0.7.0 or newer | Installations upgraded from an earlier version |
+| Compose fields | All that `docker compose` applies, except [the refused ones](#compose-fields-the-compose-engine-refuses) | [These](#compose-fields-that-are-honoured); the others are [ignored](#compose-fields-that-are-ignored) |
+| A deploy replaces | Containers of services that changed | Every container |
+| **Stop** removes | Containers and the stack's networks | Containers |
+| Networks whose definition changed | Created again | Left alone |
+
+Classic will be removed in 0.8.0. An agent older than 0.7.0 always uses Classic; the host page says so until you upgrade it. [Switch to the Compose engine](/docs/operations/compose-engine/) explains how to check a host before switching, the switch itself and the way back.
+
+**Switching to Compose.** Nothing happens to running containers until a stack's next deploy. That deploy replaces each container once; names, networks, volumes and the number of replicas stay. Until then the stack page says **Not adopted by the Compose engine yet**. Two things to know before you deploy:
+
+- Settings that had no effect so far start to apply, for example memory limits, `security_opt`, `devices` or `logging`. The stack page lists them while the host is still on Classic. After the switch, **Deploy** and **Roll back** list them again and ask before anything changes (the API answers `409` with `code: settings_now_apply` until the request sends back that answer's `settings_token` as `settings_confirmed`; a different list asks again). A git auto-deploy goes ahead and raises a notice with the list for everyone who may deploy the stack.
+- The number of containers each service runs stays as it is; see [Scaling](/docs/features/scaling/).
+- A network that Classic created keeps its settings. To apply new ones, such as an `ipam` section, stop the stack and deploy it again. The deploy says so in a warning.
+
+You can switch back at any time. The next deploy then replaces every container, as Classic always does.
+
+**Several replicas** are replaced one by one, each once the one before is healthy, so a broken version stops at the first. The others keep running the old one. When the definition of a network they use changed, they are replaced at once, because the network has to be created again.
+
+**Deploy and recreate all containers** in the stack's menu also replaces containers whose service didn't change.
+
+**When a deploy fails** or is cancelled halfway, containers that were only stopped are started again, and a half-finished replacement is undone or completed. With Compose, services are replaced side by side where their dependencies allow it. When one fails, some others may run the new version already and others still the old one. Fix the cause and deploy again.
+
+On a Compose host, on the server and on agents, a deploy runs `pre_start` and `post_start` hooks. Dockmesh pulls their images with the registry credentials, like the service images. Secrets and configs without a `file:` (`environment:`, `content:`) reach every replica, including those a later scale adds; a scale pulls a missing service or hook image with the credentials too. As with docker compose, such a secret is copied into the container and readable by every user in it unless you set `mode:` (for example `0400`) and `uid:`. `environment:` takes the value from the stack's environment, never from Dockmesh's own. A hook can be given the same rights as any service (`privileged:`, bind mounts, host network), whatever its service has, so review hooks like services. An image update, and a **stop-first** rolling update with **pause** or **rollback** on failure (the dialog's default is stop-first with pause), replace such a service replica by replica with its hooks run and its secrets and configs copied in, as a deploy does. A **start-first** or **continue** rolling update of such a service is refused on a Compose host.
+
+The output of a failing hook or healthcheck appears in the deploy, scale or update error. In it, Dockmesh replaces the values of the stack's environment, and of secrets and configs without a `file:`, by `********`. Values under 4 characters, `true` and `false`, and the stack's name, service names and ports stay readable. The content of a secret or config with a `file:` is not masked, nor is the previous value of a secret or config you changed, so don't print them from a hook or healthcheck.
 
 The new container gets the named volumes of `compose.yaml` and keeps the old container's anonymous volumes: a path under `volumes:` without a name, or a `VOLUME` of the image. **Stop** removes the containers, so the next deploy starts with empty anonymous volumes; give data that matters a named volume. Before 0.6.2 every redeploy started with empty anonymous volumes; the earlier data may still be in an unused volume, see [Data from before 0.6.2](/docs/features/volumes/#data-from-before-062).
 
@@ -75,11 +121,22 @@ The new container gets the named volumes of `compose.yaml` and keeps the old con
 
 Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. Networks and volumes without an explicit `name` become `<stack>_<key>`.
 
-**Health gate.** If the service has a `healthcheck`, Dockmesh waits up to `start_period + interval × retries + 10s` (retries defaults to 3; 70 s if neither is set) for `healthy`. Without a healthcheck it waits 5 seconds and fails only if the container exited with a non-zero code. A failed health gate aborts the deploy at that service. Services earlier in the start order are already replaced, later ones still run the old version, and there is no automatic rollback.
+**Health gate.** With Compose, only containers the deploy started and services with a healthcheck in the compose file are waited for. If the service has a `healthcheck`, Dockmesh waits up to `start_period + interval × retries + 10s` (retries defaults to 3; 70 s if neither is set) for `healthy`. Without a healthcheck it waits 5 seconds and fails only if the container exited with a non-zero code. A failed health gate fails the deploy, and there is no automatic rollback. With Classic, the deploy stops at that service and later ones still run the old version.
 
 **Removed services.** Services you delete from `compose.yaml` are not removed; their containers keep running. Remove them by hand.
 
-**Stop** removes all of the stack's containers, dependents before what they depend on. Networks and volumes stay. Containers deployed before 0.6.1 don't record their dependencies and are removed in no particular order.
+**Stop** removes all of the stack's containers, dependents before what they depend on. Volumes stay, and with Classic the networks too. Containers deployed before 0.6.1 don't record their dependencies and are removed in no particular order.
+
+### Deploys that didn't finish
+
+A deploy, scale, rolling update or image update replaces a stack's containers one service, and for scaled services one replica, at a time. Each of them is recorded from its start until it succeeds. If it fails halfway, the agent's connection drops, or the server is restarted while it runs, the stack page shows **The last deploy didn't finish: n of m containers replaced**, with the error if there was one. The count is the stack's containers created since that operation started.
+
+Containers the operation was replacing at the moment of a crash are finished or put back when the server starts again, so each container is either the old or the new one. The stack as a whole can still run some old and some new containers. One action brings it to one state:
+
+- **Finish** deploys the stack's current files, like **Deploy**.
+- **Roll back** deploys the last successful deploy before the unfinished one again, from the deploy history (shown when there is one).
+
+Both need `stacks.deploy`. The notice goes away after the next successful deploy of the stack on that host, or when the stack is stopped. A successful scale, rolling or image update clears only its own record, because it leaves the rest of the stack as it was. Rolling and image updates only run on the server's own host, so only deploys and scales are recorded on agent hosts. Users who may only view the stack see that the operation failed, not its error text. `GET /api/v1/stacks/{name}/unfinished?host=<id>` returns the same information.
 
 ### Start order and depends_on
 
@@ -88,14 +145,14 @@ Containers are named `container_name` if set, otherwise `<stack>-<service>-1`. N
 | Setting | Effect |
 |---|---|
 | `condition: service_started` | The dependency is started first. This is what the short form means. |
-| `condition: service_healthy` | Waits until the healthcheck passes, for as long as the health gate above. The healthcheck can come from the image. Without any healthcheck the deploy is refused. |
+| `condition: service_healthy` | Waits until the healthcheck passes, for as long as the health gate above. The healthcheck can come from the image. Without any healthcheck the deploy is refused, or goes on with a warning when the dependency has `required: false`. |
 | `condition: service_completed_successfully` | Waits until the container has finished with exit code 0, for at most 10 minutes. Any other exit code fails the deploy at that service. A dependency with `restart: always` or `unless-stopped` never finishes and is refused. |
 | `required: false` | When the dependency fails or isn't deployed, the deploy goes on and names it in a warning. |
 | `restart: true` | When a rolling update or an image update replaces the dependency, this service is restarted afterwards. |
 
 A dependency circle or a dependency on a service that doesn't exist is refused before anything changes.
 
-Scaling up, rolling updates and image updates of a single service check its dependencies the same way, but don't start them: when one isn't running, the action is refused. Start it or deploy the stack. A one-off container that was pruned since the last deploy does not block the action; the log says that its result is unknown.
+Scaling up, rolling updates and image updates of a single service check its dependencies the same way, but don't start them: when one is missing, unhealthy or ended with an error, the action is refused, or only warns when it has `required: false`. A container that finished with exit code 0 is fine unless `service_healthy` is asked for. Start the dependency or deploy the stack. A one-off container that was pruned since the last deploy does not block the action; the log says that its result is unknown.
 
 Starting, stopping or restarting a single container from the container list acts on that container only. An agent older than 0.6.1 still starts services in alphabetical order; the deploy says so in a warning.
 
@@ -108,6 +165,8 @@ A service with either form can't have `ports`, `networks` or `hostname`; the dep
 Restarting the container that owns the network on its own, outside a deploy or update, cuts off the containers that share it, as with plain Docker. Restart those too, or deploy the stack.
 
 ### Compose fields that are honoured
+
+This table and the next one are about hosts with the Classic engine. The Compose engine applies every field that `docker compose` does, apart from the refused ones below, the fields that only work on a Swarm, `jobs`, and values of `pull_policy` other than `always` and `missing`. `COMPOSE_PROFILES` in the stack's environment activates profiles there. The number of replicas in the file counts for a service that has no containers yet; after that, use **Scale**.
 
 | Area | Fields |
 |---|---|
@@ -193,7 +252,7 @@ These fields have no effect on the container. A deploy goes ahead without them a
 | `dns`, `dns_search`, `dns_opt` | Docker's DNS settings apply. |
 | `domainname` | The container has no domain name. |
 | `mac_address` | Docker assigns the address. |
-| `links` | Only the start order is kept. Services reach each other by name, or with networks aliases. |
+| `links` | The start order is kept, and the service is restarted after a rolling or image update of the linked one unless depends_on names it too. Services reach each other by name, or with networks aliases. |
 | `external_links` | Attach both containers to the same network instead. |
 | `net` | Use network_mode: instead. |
 | `networks.ipv4_address`, `networks.ipv6_address`, `networks.link_local_ips`, `networks.mac_address` | Docker assigns the address. |
@@ -208,6 +267,19 @@ These fields have no effect on the container. A deploy goes ahead without them a
 `pull_policy`, `scale`, `deploy.mode` and `deploy.replicas` are only listed when they ask for something a deploy doesn't do anyway. `attach`, `develop`, port names and `x-` extensions don't change a container in `docker compose` either and are not listed.
 
 A service without `image:` is refused.
+
+### Compose fields the compose engine refuses
+
+A host with the Compose engine refuses a deploy with one of these fields before anything changes, also when a `pre_start` hook sets it. Most of them would make Dockmesh run programs on the host, read its files or hand out credentials, or need an image build.
+
+| Field | What happens |
+|---|---|
+| `build` | Dockmesh doesn't build images. Build the image elsewhere, push it to a registry and use image: without build:. |
+| `provider` | It runs a program on the host. |
+| `models` | It runs a Docker plugin on the host. |
+| `use_api_socket` | It gives the container the Docker socket and Dockmesh's registry credentials. Mount the socket under volumes if the container needs it. |
+| `labels: com.docker.compose.hook`, `labels: com.docker.compose.hook-index`, `labels: com.docker.compose.replace` | Docker compose marks its own containers with it. |
+| `security_opt: seccomp=<file>` | It reads a file of the host. Use seccomp=unconfined or leave it out for Docker's default profile. |
 
 ### Relative paths and the staging directory
 
@@ -228,7 +300,15 @@ A deploy to an agent carries the other files of the stack directory on the serve
 - **What the agent changes:** it remembers what it wrote, outside the stack directory. A file is replaced only while it still holds what Dockmesh wrote last time, and a file deleted on the server is removed on the next deploy under the same condition, together with the directories Dockmesh created once they are empty. A file a container wrote or changed is never overwritten or removed. Files that are kept this way are listed after the deploy with the reason, for example a directory where a file should be: Docker creates one when a bind source like `./nginx.conf` is missing, so remove that directory on the host once and deploy again. Stacks deployed before their files reached the agent may also have a directory Docker created as root, such as `html/` for `./html:/usr/share/nginx/html`; the agent can't write there, and the deploy names the directory and the `chown` command that hands it to the agent.
 - **Older agents** still receive only `compose.yaml` and `.env`. The deploy works as before and says how many files the agent missed; update the agent from the **Hosts** page.
 
-Other relative paths still resolve against the staging directory, which only holds `compose.yaml` and `.env`: `env_file:` entries other than `.env`, `label_file:`, and `extends` or `include` of other files are refused. Move the variables of such an `env_file` into the stack's environment and use `env_file: .env`; this also works while the environment is stored encrypted as `.env.age`. Write the content of the other files into `compose.yaml`.
+### Other files next to compose.yaml
+
+`env_file:` (also with `format: raw`), `label_file:`, `include:` and `extends.file` may name files inside the stack folder, as in `docker compose`, on the server's host and on agent hosts. A path that leaves the folder, through `..`, an absolute path, `~` or a symlink, is refused with a message that names it. This also works with an active [environment override](#environment-overrides), for the files the override names as well.
+
+The server reads these files from its stack folder once per deploy, scale or rolling update and deploys from exactly those bytes; an agent gets those bytes with the request and never uses its own copy of them, which a container may have changed. A stack may name at most 128 such files; a file named in several places counts each time. Together they may be at most 2 MiB for an agent host. Dockmesh records their checksums like those of `compose.yaml`: a file nobody confirmed yet, or one that changed outside Dockmesh (for example through a container that mounts the stack folder), makes a deploy from the UI ask first and lists the file (the API answers `409` with `code: modified_outside`). A git auto-deploy is held back with a notice until someone deploys the stack by hand.
+
+An `env_file` with `required: false` may be missing, and so may the `.env` next to an included file. If you confirmed such a file once and it then disappears or can't be read, the next deploy or image update asks too, because the containers would start without its variables, and the auto-scaler pauses. A file that never existed is not reported.
+
+Agents older than the server refuse such a stack with a message that names the files and asks to update the agent from the **Hosts** page. Until then, move the variables of such an `env_file` into the stack's environment and use `env_file: .env`; this also works while the environment is stored encrypted as `.env.age`.
 
 On hosts whose agent is older than the server, the server checks the compose file before sending it, without reading any other file: `env_file:` must be a relative path inside the stack folder, without `..`, `~` or variables, and `include`, `label_file`, `extends` from another file, top-level `jobs`, compose keys written in upper case and explicit YAML tags such as `!reset`, `!override` or `!!merge` are refused. Such a deploy or scale answers with a hint to upgrade the agent from the **Hosts** page.
 

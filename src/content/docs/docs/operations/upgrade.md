@@ -1,7 +1,7 @@
 ---
 title: Upgrade
 description: Upgrade the Dockmesh server and its agents, what happens on the first start of a new release, and how to roll back.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-27T15:00:29Z
 ---
 
 An upgrade replaces the `dockmesh` binary and restarts the service. On the first start the new version migrates the database to its schema. Containers keep running throughout; only the UI and API are down for the few seconds of the restart.
@@ -14,7 +14,7 @@ There are three ways to upgrade the server:
 | The installer one-liner | Any install made by `install.sh` | No |
 | By hand | Air-gapped hosts, custom setups | No |
 
-Agents are upgraded separately; see [Upgrading agents](#upgrading-agents).
+Agents are upgraded separately; see [Upgrading agents](#upgrading-agents). Upgrades to 0.7.x keep deploying with the Classic engine until you switch a host; see [Switch to the Compose engine](/docs/operations/compose-engine/).
 
 ## Find out what changed
 
@@ -39,13 +39,13 @@ Agents don't have a channel of their own: the server updates them to its own ver
 
 ### Release notes
 
-Read the release notes before you upgrade. They are generated from [`CHANGELOG.md`](https://github.com/dockmesh/dockmesh/blob/main/CHANGELOG.md):
+Read the release notes before you upgrade. If you skip versions, read the upgrade notes of every version in between too, because a release only lists its own. The release notes are generated from [`CHANGELOG.md`](https://github.com/dockmesh/dockmesh/blob/main/CHANGELOG.md):
 
 | Part | Meaning |
 |---|---|
 | Severity in the release header | `security` (upgrade as soon as possible), `recommended` or `normal` |
 | **Highlights** | Three or four lines on what changed most; every minor release has them |
-| **Upgrade notes** | Things someone has to do after the upgrade; notes only admins have to act on are marked **Admins** |
+| **Upgrade notes** | Things someone has to do because of the upgrade. Read them before you start. Notes only admins have to act on are marked **Admins** |
 | "Direct upgrades are supported from X.Y.Z or later" | Older installs must first upgrade to that version. Neither the installer nor the server checks this, so check it yourself |
 
 The release notes of the running version are also compiled into the binary. `GET /api/v1/system/whats-new` returns them, together with the notes of a newer release if one was found. The web UI does not show them; use the [releases page](https://github.com/dockmesh/dockmesh/releases) instead.
@@ -121,7 +121,7 @@ When it finds an earlier install (see [Installation](/docs/getting-started/insta
 
 The installer rolls back only the unit: if the service doesn't start with the new one, it puts the old unit back and tries once more. If the new version still does not start, it stops with the command to read the log, and you [roll back by hand](#rolling-back). A server that runs from a config the installer has not moved yet, for example after you replaced only the binary, shows an admin notice until the next installer upgrade moves it.
 
-To install a specific version, pass `--version v0.5.3` (`curl -fsSL https://get.dockmesh.dev | sudo bash -s -- --version v0.5.3`) or set `DOCKMESH_VERSION=v0.5.3`. A pre-release is only installed when you name it this way. (`DOCKMESH_CHANNEL=testing` still works in 0.6 but prints a warning and is removed in 0.7.0.) Put the variables after `sudo`, for example `curl -fsSL https://get.dockmesh.dev | sudo DOCKMESH_VERSION=v0.5.3 bash`.
+To install a specific version, pass `--version v0.5.3` (`curl -fsSL https://get.dockmesh.dev | sudo bash -s -- --version v0.5.3`) or set `DOCKMESH_VERSION=v0.5.3`. A pre-release is only installed when you name it this way. (`DOCKMESH_CHANNEL=testing` was removed in 0.7.0: while it is set, the installer stops before it changes anything.) Put the variables after `sudo`, for example `curl -fsSL https://get.dockmesh.dev | sudo DOCKMESH_VERSION=v0.5.3 bash`.
 
 > **Warning:** If you installed with a custom `DOCKMESH_INSTALL_DIR`, pass the same value again. Otherwise the script installs the new binary into `/usr/local/bin` and rewrites the unit to start that copy; the old binary stays where it is and gets no `.bak`.
 
@@ -162,7 +162,7 @@ Before it serves requests, the server brings the database up to date:
 
 Notices about something that stopped working show as a banner at the top of the UI, with a link to the page where you fix it. **Hide for 24 h** moves such a notice to **Needs attention** for a day; it comes back while the problem lasts. Other warning and critical notices are listed under **Needs attention** on the **Overview** page and on the **Activity** page. Info notices, which only announce a change, appear in the notification feed on the **Activity** page. Critical notices that are not in the banner cannot be hidden. Steps the server cannot check are listed only in the release's **Upgrade notes**.
 
-Snapshots are not included in system backups. A snapshot from before v0.5.0 holds backup credentials and secret variables in plaintext. With secrets encryption on, the server deletes such snapshots on the first start once every migration is applied, the database passes SQLite's integrity check and every stored secret is encrypted and readable with the current key. It then compacts the database so the old values don't stay in its free space either. An info notice **Pre-upgrade database copies removed** lists the deleted files; from then on the only way back to v0.4.x is a system backup made on v0.4.x. If a check fails, the snapshot is kept and the warning notice **Pre-upgrade database copies still hold plaintext secrets** says why; delete it once Dockmesh works. Snapshots of a database that already stores its secrets encrypted are kept as restore points.
+Snapshots are not included in system backups. A snapshot from before v0.5.0 holds backup credentials and secret variables in plaintext. With secrets encryption on, the server deletes such snapshots, the `pre-update` copy included, on the first start once every migration is applied, the database passes SQLite's integrity check and every stored secret is encrypted and readable with the current key. It then compacts the database so the old values don't stay in its free space either. An info notice **Pre-upgrade database copies removed** lists the deleted files; from then on the only way back to v0.4.x is a system backup made on v0.4.x. If a check fails, the snapshot is kept and the warning notice **Pre-upgrade database copies still hold plaintext secrets** says why; delete it once Dockmesh works. Snapshots of a database that already stores its secrets encrypted are kept as restore points.
 
 ## 3. Verify
 
@@ -202,7 +202,7 @@ sudo cp -p /var/lib/dockmesh/data/dockmesh.db.pre-update.bak /var/lib/dockmesh/d
 sudo systemctl start dockmesh
 ```
 
-A snapshot from v0.4.x is deleted on the first start once the upgrade checks pass, because it holds secrets in plaintext (see What happens on the first start). Going back to v0.4.x after that needs the backup from [1. Back up](#1-back-up) or a system backup made on v0.4.x.
+A snapshot from v0.4.x, `pre-migrate` or `pre-update`, is deleted on the first start once the upgrade checks pass, because it holds secrets in plaintext (see What happens on the first start); after **Update now** this waits until the update is confirmed. Going back to v0.4.x after that needs the backup from [1. Back up](#1-back-up) or a system backup made on v0.4.x.
 
 The snapshots hold the database only. What an upgrade changes outside the database is not undone: a config moved to `/etc/dockmesh` (the symlink left at the old place keeps it readable), the data root's owner after a move off root, a `grype` the installer added, and the proxy container if the new version recreated it. Managed agents that were already upgraded keep their newer version; they refuse to be downgraded. To undo everything, restore the copy from [1. Back up](#1-back-up) and your copy of `dockmesh.env` instead:
 

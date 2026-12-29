@@ -1,7 +1,7 @@
 ---
 title: Stacks
 description: Create, edit, deploy, roll back, adopt and delete Compose stacks from the Dockmesh web UI.
-lastUpdated: 2026-12-24T16:04:31Z
+lastUpdated: 2026-12-24T21:33:28Z
 ---
 
 This page covers the **Stacks** pages in the UI. How a stack is stored on disk and what a deploy does to your containers is explained in [Stacks (concepts)](/docs/concepts/stacks/); read that first if you are moving existing Compose projects over.
@@ -43,7 +43,7 @@ sudo dockmesh import compose-dir --path /srv/compose --dry-run
 sudo dockmesh import compose-dir --path /srv/compose
 ```
 
-Every subdirectory of `--path` that contains `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` becomes a stack. The directory name is turned into a valid stack name, and a `.env` next to the compose file is imported too (encrypted if secrets encryption is on). Other files in the directory are not copied.
+Every subdirectory of `--path` that contains `compose.yaml`, `compose.yml`, `docker-compose.yaml` or `docker-compose.yml` becomes a stack. The directory name is turned into a valid stack name, and a `.env` next to the compose file is imported too (encrypted if secrets encryption is on). An override file (`compose.override.yaml` and its other spellings) is merged into the stack's `compose.yaml` the way docker compose merges it. Files the compose file names in `env_file`, `label_file`, `include` or `extends` are copied into the stack folder when they are inside the directory; files outside it are listed and not read. Other files in the directory are not copied.
 
 | Flag | Effect |
 |---|---|
@@ -82,11 +82,25 @@ Variables are used for `${VAR}` substitution in `compose.yaml` at deploy time. H
 
 ## Deploying and stopping
 
-**Deploy** runs the stack on the host selected in the host switcher (with **All hosts** selected, on the host it is deployed on or was created for). Every deploy pulls missing images and recreates every container; the details are in [How a deploy reconciles](/docs/concepts/stacks/#how-a-deploy-reconciles).
+**Deploy** runs the stack on the host selected in the host switcher (with **All hosts** selected, on the host it is deployed on or was created for). A deploy pulls missing images and replaces the containers of changed services, or every container on a host with the Classic [compose engine](/docs/concepts/stacks/#compose-engine); the details are in [How a deploy reconciles](/docs/concepts/stacks/#how-a-deploy-reconciles).
 
 If `compose.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` or a `compose.<env>.yaml` override file changed since Dockmesh last wrote them, the deploy first asks **Stack files changed outside Dockmesh** and lists the files. **Deploy anyway** deploys them as they are and records them as reviewed.
 
-Dockmesh never writes through a link in place of a stack file. A save, a restore or a git sync that finds a symlink in place of a file it writes puts a regular file there, leaves the file behind the link as it is, and names the link in a notice, or for the files of a restore in the restore's warnings. If you link `.env` on purpose, the stack keeps the content it had when you saved it; later changes to the linked file no longer reach the stack. Regular files are rewritten in place, so a container that mounts a single file sees the change.
+Dockmesh never writes through a link in place of a stack file. A save, a restore or a git sync that finds a symlink in place of a file it writes puts a regular file there, leaves the file behind the link as it is, and names the link in a notice. For the files a restore writes, see also the restore's warnings. If you link `.env` on purpose, the stack keeps the content it had when you saved it; later changes to the linked file no longer reach the stack. Regular files are rewritten in place, so a container that mounts a single file sees the change.
+
+A stack file may be a link, for example an `.env` that points to a shared file outside the stacks folder. What Dockmesh does with it depends on where the link leads:
+
+| The link leads to | What happens |
+|---|---|
+| A file elsewhere on the host | It is used. If the link is new or its target changed, the deploy asks **Stack files changed outside Dockmesh** and names the target. |
+| Another stack's folder | Its content isn't shown, saved or deployed until someone who may deploy this stack and read the other stack's environment confirms the link on the stack page. |
+| Dockmesh's own data, configuration or key folders | It is never followed. |
+
+`.env.age` is never read through a link, and `.dockmesh.meta.json` never through one into another stack's folder, because only Dockmesh writes them. A compose file is never read through a link to another stack's `.env`. While a link is held back, the stack keeps running; its page and a notice name the link and its target. To drop the link, replace it with a regular file, on the host or with **Replace links and save** on the stack page.
+
+The paths a stack's containers mount are checked too: bind mounts, configs and secrets with `file:`, and volumes with a bind `device`. If such a path in the stack folder is a link into Dockmesh's own folders, another stack's folder or to the Docker socket, deploys, scaling and image updates are refused. For a link that leads elsewhere, the server asks when it is new or its target changed. An agent can't ask: it uses the links that are there at the first deploy, names them in its result, and refuses later ones. A link that Dockmesh can't follow for lack of rights is refused as well. If you want the mount, write the path into the compose file.
+
+These checks happen when Dockmesh creates a container. Docker looks the path up again whenever a container starts, so don't mount the stack folder writable into a container you don't trust.
 
 When the stack has a default environment override (Environment tab), the deploy first asks **Deploy with the &lt;env&gt; override?** and names the `compose.<env>.yaml` file it merges over `compose.yaml`. This also applies to **Deploy** in the stack list.
 
@@ -94,7 +108,7 @@ On the server's host the header shows live progress: pulling, creating, starting
 
 Common failures are translated into readable messages, for example a host port that is already in use or a pull that failed because registry credentials are missing (see [Registries](/docs/features/registries/)).
 
-Only one operation changes a stack's containers at a time: a deploy, a rollback from the history, scaling, a rolling update or an image update. Starting another one while it runs is refused with **stack &lt;name&gt; is busy: &lt;operation&gt; running since &lt;time&gt;**; try again when it has finished. Stacks with other names, and the same stack name on another host, are not held up. A git auto-deploy waits up to 10 minutes for the stack to become free, and auto-scaling tries again at its next check.
+Only one operation changes a stack's containers at a time: a deploy, a rollback from the history, scaling, a rolling update or an image update. Starting another one while it runs is refused with **stack &lt;name&gt; is busy: &lt;operation&gt; running since &lt;time&gt;**; try again when it has finished. Stacks with other names, and the same stack name on another host, are not held up. A git auto-deploy waits up to 2 minutes for the stack to become free and otherwise deploys as soon as it is, and auto-scaling tries again at its next check.
 
 **Stop** stops and removes all of the stack's containers. Networks, volumes and files stay, and the next deploy creates the containers again.
 
@@ -141,9 +155,11 @@ A stack can follow a git repository: **Connect a git repository** in the **More 
 
 Adopting takes over a Compose project that is already running (started with `docker compose up`) without restarting it. Dockmesh writes a `compose.yaml` into the stacks directory under the project's name; the containers are matched through their `com.docker.compose.project` label. Adopting needs the Manage level on stacks. Names of existing stacks and reserved names are refused, and a project that runs Dockmesh itself can only be adopted by an admin.
 
-**From the UI:** click **Adopt existing…** on the stack list. It lists the unmanaged projects on the selected host (or every host); click **Adopt…** next to one. The dialog is pre-filled with the service names and images it found. Replace that skeleton with your real `compose.yaml` and click **Adopt**. Only the compose file is written; files the project references by relative path are not copied.
+**From the UI:** click **Adopt existing…** on the stack list. It lists the unmanaged projects on the selected host (or every host); click **Adopt…** next to one. Dockmesh reads the project's files from the folder the containers' compose labels name: the compose file, the override files docker compose used (merged into one `compose.yaml`) and the files the compose file names in `env_file`, `label_file`, `include` or `extends`. The dialog lists them and is pre-filled with the compose file. Tick **Also import .env** to take the project's `.env` along; values that look like secrets are hidden in the dialog. Files outside the project folder are listed and not read, and Dockmesh never reads its own data folders or system folders. Referenced files whose names Dockmesh uses itself (`compose.<name>.yaml`, `.env.age`, `.dockmesh*`, `.git*`) are listed too; rename them in the project first. Every preview is recorded in the audit log. Review the files and click **Adopt**. If a file changes before you click, Dockmesh asks you to review it again. For a project on the server's host the copied files count as confirmed, so the first deploy doesn't ask about them; files read on an agent host are listed by the first deploy for review.
 
-**From a shell with `dmctl`:** run this in the project directory. It uploads `compose.yaml` together with the other files in the directory (build contexts, config files):
+On an agent host the agent reads the folder with the same rules and never reads its own data or stacks folders; the files of one project may be at most 8 MiB together there. When the files can't be read, for example when the server can't see the folder (Dockmesh itself runs in a container) or the agent is older than the server, the dialog says so and is pre-filled with the service names and images it found. Replace that skeleton with your real `compose.yaml`, or use `dmctl` below.
+
+**From a shell with `dmctl`:** run this in the project directory. It uploads the compose file, merged with `compose.override.yaml` if there is one, together with the other files in the directory (build contexts, config files):
 
 ```bash
 cd ~/docker/myapp
@@ -167,7 +183,7 @@ Adoption changes nothing on the containers. The first **Deploy** afterwards recr
 
 When a stack's `compose.yaml` is missing or empty, the stack page hides the tabs and offers three options:
 
-- **Recover from running containers** (**Recover**): rebuilds a best-effort `compose.yaml` from the live containers' configuration on the stack's host (where it is deployed or, if it never was, the host it was created for). Review the warnings it shows before you deploy.
+- **Recover from running containers** (**Recover**): rebuilds a best-effort `compose.yaml` from the live containers' configuration on the stack's host (where it is deployed or, if it never was, the host it was created for). Review the warnings it shows before you deploy. The labels `dockmesh.tunnel` and `dockmesh.tunnel.ports` are kept when they were set on the container itself. One that the image has with the same value, or that Dockmesh can't check because the image can't be read, is left out and named in the warnings; add it by hand if [proxy sites](/docs/features/reverse-proxy/) point at the service.
 - **Restore from last backup** (**Restore**): restores the compose file and the named volumes from the stack's most recent stack backup, if one exists, replacing the volumes' contents (see [Backups](/docs/operations/backups/#restore)). Containers are not started; deploy afterwards.
 - **Remove stack record** (**Discard record**): forgets the stack in Dockmesh, including its git source. Running containers are not touched.
 
