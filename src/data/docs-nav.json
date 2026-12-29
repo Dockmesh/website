@@ -168,6 +168,10 @@
           "path": "operations/upgrade.md"
         },
         {
+          "title": "Switch to the Compose engine",
+          "path": "operations/compose-engine.md"
+        },
+        {
           "title": "Verify a release",
           "path": "operations/verify-release.md"
         },

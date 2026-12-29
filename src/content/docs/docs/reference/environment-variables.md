@@ -1,7 +1,7 @@
 ---
 title: Environment variables
 description: Every environment variable read by the Dockmesh server, the agent, dmctl and the install scripts, with defaults.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-24T22:24:49Z
 ---
 
 Dockmesh has no configuration file format of its own. The server reads `DOCKMESH_*` environment variables at startup; everything else lives in the database and is changed in the UI. `configs/dockmesh.example.yaml` in the repository is not parsed by anything.
@@ -21,7 +21,7 @@ Boolean variables are case-sensitive: "on by default" variables are only switche
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DOCKMESH_HTTP_ADDR` | `:8080` (`127.0.0.1:8080` with `DOCKMESH_TLS_MODE` `caddy` or `proxy`) | Listen address for the web UI, REST API, `/metrics` and `/install/*` |
+| `DOCKMESH_HTTP_ADDR` | `:8080` (`127.0.0.1:8080` with `DOCKMESH_TLS_MODE` `caddy` or `proxy`) | Listen address for the web UI, REST API, `/metrics` and `/install/*` (agent binaries for updates of 0.3.x agents) |
 | `DOCKMESH_TLS_MODE` | unset | What that listener serves. Unset: plain HTTP. `internal`: HTTPS with a certificate from the built-in CA, kept across restarts (its SHA-256 fingerprint is logged at start). `file`: HTTPS with `DOCKMESH_TLS_CERT_FILE` and `DOCKMESH_TLS_KEY_FILE`. `caddy`: plain HTTP behind the managed Caddy proxy. `proxy`: plain HTTP behind your own reverse proxy. Any other value stops the server at startup. Setup mode on a new install always serves HTTPS |
 | `DOCKMESH_TLS_CERT_FILE`, `DOCKMESH_TLS_KEY_FILE` | unset | PEM certificate (with its chain) and key for `DOCKMESH_TLS_MODE=file`. The `dockmesh` user must be able to read both. Dockmesh checks the files every 10 seconds and serves a renewed pair without a restart; a pair that does not load keeps the previous one in service |
 | `DOCKMESH_BASE_URL` | `http://localhost:8080` | Public URL of the server. Wins over **Base URL** under **Settings → General** for SSO callback URLs and invite links; the agent URL is derived from it when none is set |
@@ -47,7 +47,7 @@ When `DOCKMESH_BASE_URL` or `DOCKMESH_AGENT_PUBLIC_URL` is set in `dockmesh.env`
 | `DOCKMESH_SECRETS_PATH` | `<data root>/data/secrets.env` | File holding `DOCKMESH_JWT_SECRET`; created on first start |
 | `DOCKMESH_SECRETS_KEY_PATH` | `<data root>/data/secrets.age-key` | age key that encrypts stack `.env` files and stored credentials |
 | `DOCKMESH_AUDIT_GENESIS_PATH` | `<data root>/data/audit-genesis.sha256` | Genesis hash of the audit log chain |
-| `DOCKMESH_INSTALL_SCRIPT` | `./scripts/install-agent.sh` | Template served at `/install/agent.sh` on the agent port (and on the web port for older commands) |
+| `DOCKMESH_INSTALL_SCRIPT` | `./scripts/install-agent.sh` | Template served at `/install/agent.sh` on the agent port |
 | `DOCKMESH_BINARY_DIR` | `./bin` | Directory with the agent binaries (`dockmesh-agent-linux-amd64`, `-arm64`) served under `/install/` and to agents for upgrades. dmctl binaries are served from it only if you copy them in |
 
 Relative defaults resolve against the server's working directory. The installers write absolute paths. See [Filesystem layout](/docs/reference/filesystem-layout/).
@@ -60,7 +60,7 @@ Relative defaults resolve against the server's working directory. The installers
 | `DOCKMESH_SCANNER_ENABLED` | `true` | Default for **Scan images with Grype** under **Settings → General**; a value saved there wins. Scanning also needs the binary to be present |
 | `DOCKMESH_SCANNER_BINARY` | `grype` | Name or path of the Grype binary, looked up in `PATH` |
 | `DOCKMESH_PROXY_ENABLED` | `false` | `true` turns the reverse proxy on while the `proxy_enabled` setting has never been saved. See the note below |
-| `DOCKMESH_PROXY_IMAGE` | `caddy:2.11.7` pinned by digest | Caddy image for the `dockmesh-proxy` container. While it is set, the Caddy version can't be switched from the UI or API |
+| `DOCKMESH_PROXY_IMAGE` | `caddy:2.11.7` pinned by digest | Caddy image for the `dockmesh-proxy` container. While it is set, the Caddy version can't be switched from the UI or API and the image is never updated automatically |
 | `DOCKMESH_METRICS_AUTH` | `true` | Require a bearer token with `metrics.view` on `/metrics`. `false` makes it public |
 | `DOCKMESH_SETUP_FORCE` | `false` | Marks an install whose setup wizard has not finished: with no user accounts, the server starts in setup mode. Ignored once accounts exist. `install.sh` sets it on macOS (on Linux only installs before 0.6 have it); the web wizard removes it from `dockmesh.env` when it finishes |
 | `DOCKMESH_UPDATE_ROLLBACK_KEEP` | `3` | How many rollback tags per image container updates keep. Must be a positive number, or the server doesn't start |
@@ -120,7 +120,6 @@ Set these in front of `bash` when piping the installer, for example `curl -fsSL 
 | Variable | Default | Meaning |
 |---|---|---|
 | `DOCKMESH_VERSION` | `latest` | Release tag to install (same as `--version`) |
-| `DOCKMESH_CHANNEL` | `stable` | `stable` or `testing`; `testing` is deprecated and removed in 0.7.0, use `--version <tag>` |
 | `DOCKMESH_INSTALL_DIR` | `/usr/local/bin` | Directory for `dockmesh`, `dmctl` and `grype` |
 | `DOCKMESH_ASSET_DIR` | `<install-dir>/../share/dockmesh` | Agent installer and agent binaries |
 | `DOCKMESH_DATA_DIR` | the data root of an earlier install | On an upgrade, the data root of the earlier install; a different directory than the one its config names stops the script. Not used on a new Linux install (the setup wizard or setup file chooses); on macOS the data root of a new install (default `/usr/local/var/dockmesh`) |

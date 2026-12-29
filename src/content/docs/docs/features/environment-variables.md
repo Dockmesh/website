@@ -1,7 +1,7 @@
 ---
 title: Environment variables
 description: How a stack's .env and the server-wide global variables are combined, where they apply, who can read them and how they are stored.
-lastUpdated: 2026-12-23T08:58:03Z
+lastUpdated: 2026-12-27T13:45:24Z
 ---
 
 Dockmesh has two sources of variables for `${VAR}` substitution in `compose.yaml`:
@@ -22,13 +22,31 @@ services:
 
 Compose defaults work as usual, for example `${LOG_LEVEL:-info}`.
 
+A service with `env_file: .env` gets the variables of the stack's `.env` only, never the global ones. Name a global variable in `environment:` if the container needs it.
+
+## How .env is read
+
+Stacks read `.env` like docker compose: quotes are removed (`A="two words"` is `two words`), `#` after a space starts a comment, `export A=1` works, double-quoted values expand escapes such as `\n`, and `${OTHER}` in a value is replaced by an earlier line or a global variable. Single quotes keep everything literal. A line compose can't read, such as `A=x${y`, fails the deploy with a message that names no value.
+
+Stacks that existed before the upgrade to this version and whose `.env` reads differently under these rules keep the old reading, where everything after the first `=` counts literally. The upgrade checks each stack once and changes no container. Such a stack shows a notice with the keys that would get another value (names, never values) and a **Use compose's reading** button; switching needs `stacks.update` on the stack, is written to the audit log and applies from the next deploy on. Check databases and apps that were set up with the old value first: `PASSWORD="secret"` was `"secret"` with quotes, and is `secret` after the switch. `POST /api/v1/stacks/{name}/env-reading` with `{"reading": "legacy"}` switches back.
+
+An agent older than the server reads every `.env` the old way, and gives `env_file: .env` the global variables too, until it is updated. A deploy to such an agent warns when that changes what a container gets.
+
 ## The stack .env
 
 Open a stack and go to the **Environment** tab. Each row is a `KEY=value` line; **Add variable** adds one, **Save** writes the file. The **Used by** column shows which services reference the key. Keys whose name contains `password`, `secret`, `token`, `api_key`, `credential` or `access_key` are masked until you click **Show secrets**.
 
-Values are shown as they are written in the file, and `${VAR}` gets them like that: quotes around a value are part of it. Editing a row changes only its line; comments and the other lines stay as they are. A value can't span several lines. Lines without a `=`, such as the rest of such a value, are listed below the table, where you can delete them.
+Values are shown as they are written in the file, quotes included, and editing a row changes only that line: comments and the other lines stay as they are. A quoted value that spans several lines is shown but can't be edited in the table.
+
+To switch a variable off without losing its value, click its power button. A disabled variable is shown greyed, and its value in the stack's `.env` is neither passed to the containers nor used for `${VAR}`. A global variable with the same name still fills in `${VAR}`, and another enabled line for the same key in the file still counts. The value stays in the `.env` (encrypted like the rest of the file) as a comment line starting with `#dockmesh:disabled`. After a deploy, Dockmesh lists the disabled variables. A git sync doesn't add a disabled variable again from the repository, and importing a `.env` that sets it enables it with the imported value.
 
 You can also edit the file on the server, as long as encryption is off (see [Storage and encryption](#storage-and-encryption)). Dockmesh notices the change and asks you to confirm it at the next deploy.
+
+### Importing a .env
+
+**Import .env** on the Environment tab takes a pasted or uploaded `.env` (up to 1 MiB) and reads it like docker compose: comments and empty lines are ignored, and quotes, escapes, `export` and `${VAR}` count as in compose. The preview lists every key as new, changed or unchanged. Values of keys that look like secrets (`password`, `passwd`, `secret`, `token`, `api_key`, `credential`, `access_key`, `private_key`) are not shown. New keys are added; for each changed key you choose whether to keep the current value or replace it. The other lines of the stack's `.env`, comments included, stay as they are.
+
+Dockmesh writes each value so that the stack reads it back exactly as previewed, quoting it if needed. A value it can't write that way, for example a value with a leading space in a stack that keeps the old reading, is refused and named. If the stack's `.env` changed after the preview, the import asks you to review it again. Importing needs the same permissions as editing the `.env` and is audited with the key names, never the values. The new values apply with the next deploy.
 
 ## Global variables
 
@@ -61,6 +79,7 @@ When both define the same key, the stack's `.env` wins over the global variable.
 | Template deploy | yes | yes |
 | Git auto-deploy | yes | yes |
 | Stack migration | yes | yes |
+| Image update of a stack container | yes | yes |
 | Scale, rolling update, auto-scaling | yes | no |
 
 Where global variables do not apply, a `${VAR}` that only exists globally resolves to an empty string. Scaled replicas and rolling updates of a service that depends on a global variable get that empty value; see [Scaling](/docs/features/scaling/).

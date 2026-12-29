@@ -1,7 +1,7 @@
 ---
 title: Single sign-on
 description: Sign users in through OIDC, OAuth2, SAML or LDAP providers, map groups to roles on scopes, and the security behaviour you need to plan for.
-lastUpdated: 2026-12-26T10:12:19Z
+lastUpdated: 2026-12-24T22:23:21Z
 ---
 
 Dockmesh supports four kinds of external identity providers for single sign-on (SSO). All of them are free and can be used side by side. Add them under **Settings → Authentication** in the **Identity providers** section with **Add provider** (needs Settings & audit: Manage on everything). Pick a kind and, where offered, a template. Enabled providers show up as buttons or forms on `/login`.

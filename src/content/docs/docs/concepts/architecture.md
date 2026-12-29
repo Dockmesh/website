@@ -1,7 +1,7 @@
 ---
 title: Architecture
 description: The pieces that make up a Dockmesh installation, where each kind of state lives, and how a request or deploy travels through the system.
-lastUpdated: 2026-12-15T09:31:25Z
+lastUpdated: 2026-12-24T22:24:49Z
 ---
 
 Dockmesh is one server binary, `dockmesh`. It serves the web UI and the REST API, talks to the Docker engine on its own machine, and accepts connections from agents on other machines. Two helpers are optional and run outside the binary: the Caddy reverse proxy (as a Docker container) and the Grype vulnerability scanner (as a subprocess).
@@ -63,8 +63,8 @@ The deploy runs inside the HTTP request. The details of what reconcile does, inc
 
 | Port | Listener | Who connects |
 |---|---|---|
-| `8080/tcp` | UI, REST API, WebSockets, `/metrics`; until 0.7.0 `/install/` for install commands created before 0.6 | Browsers, `dmctl` |
-| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`), agent installer and upgrade downloads | Agents only |
+| `8080/tcp` | UI, REST API, WebSockets, `/metrics`; `/install/` with the agent binaries for updates of 0.3.x agents | Browsers, `dmctl`, 0.3.x agents |
+| `8443/tcp` | Agent enrollment (`/enroll`), mTLS WebSocket (`/connect`) and tunnel connections for [container sites](/docs/features/reverse-proxy/#containers-on-agent-hosts) (`/tunnel`), agent installer and upgrade downloads | Agents only |
 | `80/tcp`, `443/tcp` | Caddy in `dockmesh-proxy` (host network) | Your users, only when the proxy is enabled |
 
 New installs serve HTTPS on port 8080. See [Ports](/docs/reference/ports/) and [Security hardening](/docs/operations/hardening/).

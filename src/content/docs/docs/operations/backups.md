@@ -1,7 +1,7 @@
 ---
 title: Backups and restore
 description: Back up volumes, stacks and the Dockmesh server itself to local disk, S3, SFTP, SMB or WebDAV, and restore them.
-lastUpdated: 2026-12-12T01:57:46Z
+lastUpdated: 2026-12-29T09:06:26Z
 ---
 
 Dockmesh runs backup jobs on a cron schedule and writes each run as one gzipped tar archive to a backup target. Archives can be encrypted with the server's age key. Everything lives under **Backups** in the sidebar, which has three tabs: **Jobs**, **Runs** and **Targets**.
@@ -29,12 +29,44 @@ A stack run fails when the compose file can't be parsed or one of its volumes ca
 Every job runs on one host. The wizard picks it from the source:
 
 - A **volume** job runs on the host you pick; the wizard then lists that host's volumes. Changing the host of an existing job asks for the volume again.
-- A **stack** job runs on the host the stack is deployed on. The wizard shows that host and doesn't let you change it. A stack that isn't deployed can't be backed up. Through the API, a stack job sent without `host_id` gets its deployment host.
+- A **stack** job runs on the host the stack is deployed on. The wizard shows that host and doesn't let you change it. A stack that isn't deployed can't be backed up. Through the API, a stack job sent without `host_id` gets its deployment host. A stack deployed to a Swarm cluster gets a cluster job instead ([Swarm clusters](#swarm-clusters)).
 - A **system** job always runs on the server host.
 
 The wizard only offers hosts on which you may create (or, when editing, change) backup jobs. When a job is saved with a new host or source, the server checks that the host exists, that the volume exists on it, and that the stack is deployed there, and rejects the job otherwise.
 
+### Swarm clusters
+
+A stack deployed to a Swarm cluster, or a volume of such a stack, is backed up by a **cluster job**. The wizard picks the cluster for a stack on its own and offers clusters next to hosts for a volume job. A volume job on a cluster takes only volumes a service on that cluster mounts. A job stays on the host or cluster it was created for; to move it, create a new job.
+
+Swarm creates a stack's volume on every node a task of the stack lands on, so one volume can have several copies. Before each run, and in the wizard under **Where the data is**, Dockmesh reads the cluster's services and tasks through a manager and asks the agent of every node for the volume:
+
+- **Shared storage** is backed up once, through a node that runs a task of the service if one has an agent. A volume counts as shared when its driver is not `local`, or when it is `local` with `driver_opts.type` `nfs`, `nfs4`, `cifs` or `smb3`. If the nodes disagree on the driver options, every node's copy is backed up instead, with a warning. For other setups, such as a `local` bind to a share every node mounts, tick **Treat as shared** for that volume.
+- **A node-local volume** is backed up on every node that has it, each copy separately. The archive names them `volumes/<volume>@<node id>.tar.gz`, and the run page lists them by node name. A service with tasks on several nodes gets a warning: each node has its own data. Use shared storage or a placement constraint.
+
+Each copy is read through the agent of its node, one after the other, into the same archive; the target credentials stay on the server. A run fails before anything is written when:
+
+- a task of a service that mounts the volume had a container on a node without a Dockmesh agent. The run names the volume and the node, and a notice asks to install the agent there (**Hosts → Add host**, opened with the node's name filled in). The notice closes at the next run of a job on that cluster once the node has an agent.
+- the agent of a node that ran such a task can't be reached;
+- the volume exists on no node yet: start the services that use it first.
+
+After the archive is written and read back, Dockmesh checks where the tasks run now. A task that moved to a node whose copy is not in the archive (a node failure, drain or update during the run) leaves the run **successful with warnings**, naming the service and both nodes: the archive holds the copy from the old node, and the new node's copy is not in this backup.
+
+A [hook](#hooks) of a cluster job names a service instead of a container. It runs in the service's task on every node whose copy of a node-local volume the run backs up, so each copy gets its own fresh dump; for a service with only shared storage it runs in its first task. A hook of a service scaled to 0 replicas is skipped: the run ends **successful with warnings** and the archive's manifest names the skipped hook. A hook whose service has replicas but no running task, or whose task runs on a node without a Dockmesh agent, fails the run before any hook runs. Saving such hooks needs `containers.exec` on the cluster. Cluster runs restore per volume and node ([Restore a Swarm backup](#restore-a-swarm-backup)). A volume job on a node's own host still backs up only that node's copy and restores as any host job.
+
 Volume backups use a short-lived helper container: `alpine:3.24` on the server's host, `busybox:1.38` on agent hosts, both pinned by digest. Dockmesh pulls the image if it is missing and stops with the registry's error if that fails. On a host without internet access, see [outbound connections](/docs/operations/hardening/). Archives of agent hosts stream through the server to the target.
+
+#### Stop the services during the backup
+
+A stack job on a cluster can stop the stack's services for each run (**Stop the services during the backup** in the wizard, `stop_services` in the API). Use it when the data must not change while it is read and no dump hook fits, or when you need a strict point in time: with the services down no task can move during the run.
+
+- The run first runs the pre-hooks, then scales every replicated service of the stack that mounts a backed-up volume to 0 and waits until its tasks are gone (up to 5 minutes, else the run fails and the services are scaled back).
+- As soon as the volumes are read, before the upload is verified, it scales each service back to the count it had and waits for its tasks. Post-hooks then run in the new tasks.
+- The stack stays locked for the whole run: a deploy, scale or restore of the stack in that time is refused as busy. A run that finds the stack busy waits up to 5 minutes for it.
+- The audit log records each scale of the stack with `by: backup job <name>, run <id>` in its details.
+- A scale-back that fails three times leaves the run **successful with warnings** and raises a notice naming the service and its count, with a link to scale it on the stack page. Dockmesh keeps trying every 30 seconds and closes the notice once the service is back.
+- If the server stops during a run with the services down, it scales them back after the next start, as soon as a manager of the cluster answers, and marks the run failed. A service that someone scaled in the meantime, or that was removed or recreated, is left as it is.
+
+Only replicated services can be stopped: saving the option is refused when a global service or a job mounts a backed-up volume (use a dump hook for those). Saving the option, and starting a run of such a job with **Run now**, need **Stacks: Deploy** on the stack, as scaling it by hand does; scheduled runs run as the job. Services already at 0 replicas are left alone.
 
 ## Targets
 
@@ -94,7 +126,7 @@ Job names must be unique after the normalisation above; `dockmesh-system` is res
 
 ### Schedules and time zone
 
-Schedules run in the time zone set in `backups.timezone`, an IANA name such as `Europe/Berlin`. Without it they use the time zone of the `dockmesh` process (for the systemd service, the host's `/etc/localtime`). Cron expressions have five fields; day of week is 0–6 with Sunday as 0 (`7` is rejected), and names (`MON`, `JAN`) and `@daily`/`@hourly` are accepted. Daylight-saving changes are handled like classic cron. A schedule with a fixed time (no `*` in the minute or hour field, such as `30 2 * * *` or `@daily`) runs once on both change nights: when the clock goes back, a time in the repeated hour runs at its first occurrence only (`30 2 * * *` runs at 02:30 summer time, not again at 02:30 winter time); when the clock goes forward, a time in the skipped hour runs when that hour ends (03:00 in Europe). A schedule with `*` in the minute or hour field (`*/15 * * * *`, `0 * * * *`, `@hourly`) follows the clock: it runs in both passes of the repeated hour, and times in the skipped hour don't run. An hour field that lists hours (`0 0-23 * * *`, `0 1,2,3 * * *`) counts as a fixed time. The **Backup overdue** alert uses the same rule for the length of an interval. The schedule step shows the zone in use. Changing the setting takes effect at once; runs in progress continue.
+Schedules run in the time zone set in `backups.timezone`, an IANA name such as `Europe/Berlin`. Without it they use the time zone of the `dockmesh` process (for the systemd service, the host's `/etc/localtime`). Cron expressions have five fields; day of week is 0–6 with Sunday as 0 (`7` is rejected), and names (`MON`, `JAN`) and `@daily`/`@hourly` are accepted. Daylight-saving changes are handled like classic cron. A schedule with a fixed time (no `*` in the minute or hour field, such as `30 2 * * *` or `@daily`) runs once on both change nights: when the clock goes back, a time in the repeated hour runs at its first occurrence only (`30 2 * * *` runs at 02:30 summer time, not again at 02:30 winter time); when the clock goes forward, a time in the skipped hour runs when that hour ends (03:00 in Europe). A schedule with `*` in the minute or hour field (`*/15 * * * *`, `0 * * * *`, `@hourly`) follows the clock: it runs in both passes of the repeated hour, and times in the skipped hour don't run. An hour field that lists hours (`0 0-23 * * *`, `0 1,2,3 * * *`) counts as a fixed time. The **Backup overdue** alert follows the same rules and the same time zone. The schedule step shows the zone in use. Changing the setting takes effect at once; runs in progress continue.
 
 A job that is still running is not started a second time: a scheduled run is skipped with a notification, and **Run now** answers that the job is already running.
 
@@ -118,7 +150,7 @@ Keep a copy of the key outside the server: without it nobody can decrypt the arc
 
 ## Hooks
 
-A hook is a command that Dockmesh runs with `docker exec` in a named container on the job's host. Pre-backup hooks run before the archive is written, post-backup hooks after it.
+A hook is a command that Dockmesh runs with `docker exec` in a named container on the job's host. Pre-backup hooks run before the archive is written, post-backup hooks after it. On a cluster job a hook names a service and runs in its tasks ([Swarm clusters](#swarm-clusters)).
 
 | Rule | Behaviour |
 |---|---|
@@ -133,7 +165,7 @@ The last step of the wizard lists the hooks as rows of container and command. Th
 
 The presets (**PostgreSQL dump**, **MySQL dump**, **MariaDB dump**, **Redis save**, **MongoDB dump**) add a row with a command for the official images. The dump presets write into the image's data directory (for example `/var/lib/mysql/dockmesh-dump.sql`), which is the volume a stack backup includes. Pick the container, and change the path if your container keeps its data elsewhere.
 
-Hooks run commands inside containers, so saving a job with hooks needs the Terminal extra (**Open a terminal in containers**) on each hook container's host or stack. Hooks into Dockmesh's own containers (the server, the reverse proxy, agents and helpers) can only be saved by an admin.
+Hooks run commands inside containers, so saving a job with hooks needs the Terminal extra (**Open a terminal in containers**) on each hook container's host or stack. Hooks into Dockmesh's own containers (the server, the reverse proxy, agents and helpers) can only be saved by an admin. A hook in another container that mounts one of [Dockmesh's own volumes](/docs/features/volumes/) runs only if an admin saved the job; otherwise the run fails and a notice says so.
 
 Through the API, `cmd` is an argv list. Use `["sh", "-c", "..."]` when the command needs a shell:
 
@@ -189,6 +221,19 @@ A few old runs have no recorded checksum. Dockmesh then can't tell whether the a
 - **Stack run**: the stack files are written to the stack directory on the server and the volumes go to the chosen host. Restoring under another stack name gives the copy its own volumes (`<new-stack>_<volume>`); volumes with a fixed `name:` are left alone and listed as warnings. The stack is not redeployed; deploy it afterwards. The stack page of a stack whose `compose.yaml` is missing offers **Restore from last backup**, which restores its newest stack run in place with **Replace**, or with **Merge** when that run has no recorded checksum.
 - **System run**: see [Restoring the whole system](#restoring-the-whole-system).
 
+### Restore a Swarm backup
+
+A run of a cluster job lists every volume with its copies. For each volume pick the **copy** to restore (one per node for a node-local volume) and the **node** it goes to; only nodes with a Dockmesh agent are offered. Dockmesh suggests:
+
+- the copy: the one from the node a service of the volume is pinned to (`node.hostname == …` or `node.id == …`), else the only copy. With copies from several nodes and no pinned service you pick it yourself.
+- the node: the pinned node, else the node a task of the service runs on, else the node the copy came from.
+
+A node-local volume that doesn't exist on the node yet is created there with the stack's namespace label, so Swarm uses it when a task lands on that node. A network volume (NFS, CIFS or a volume plugin) has to exist on the picked node already; its data is restored once. A node-local volume with driver options (a bind to a node path) has to exist on the node too.
+
+Dockmesh doesn't stop or scale services for a restore. While a running task of a service sees the volume (on the picked node, or anywhere for a network volume), the volume is marked **in use** with a link to scale that service to 0, and the restore is refused with `409` (`volume_in_use`), in both modes. Scale the service back up afterwards. If the restore brought back a config file that changed since the backup, the scale first asks to confirm it as changed outside Dockmesh; confirm it, or deploy the stack. When the service isn't pinned to the node you restored to, the dialog warns that it may start on another node and see an empty volume, and shows the constraint that pins it, for example `deploy.placement.constraints: [node.hostname == m2]`. Dockmesh doesn't change the compose file for you.
+
+Stack files go to the stack directory on the server, as for host stacks. Restoring under another name works if that stack is not deployed or runs on the same cluster. While a restore runs, the stacks of its volumes can't be deployed or scaled on the cluster. In the API, `POST /api/v1/backups/runs/{id}/restore-plan` shows the same choices, defaults and checks without writing anything, and `volumes` in the restore request picks copy and node per volume.
+
 Restoring into one of Dockmesh's own volumes (the proxy and agent volumes, or any volume a server, proxy or agent container mounts) is refused for non-admins.
 
 The run page also offers **Download archive**, which streams the archive decrypted, as plain `.tar.gz`.
@@ -212,7 +257,7 @@ Apart from **Check again** on a run with a missing archive, verification has no 
 
 ## Permissions
 
-Backup permissions come from the **Backups** area of a role, on assignments that cover the job's host (everything, a host or a host tag). An assignment on a single stack does not reach backup jobs.
+Backup permissions come from the **Backups** area of a role, on assignments that cover the job's host (everything, a host or a host tag). An assignment on a single stack covers a cluster job that backs up exactly that stack, with its runs. Host jobs of that stack are listed for it, but running, changing and restoring them needs an assignment that covers the host. It reaches no volume job and no job of another stack.
 
 | Backups level or extra | Allows |
 |---|---|
@@ -224,8 +269,11 @@ Backup permissions come from the **Backups** area of a role, on assignments that
 
 Further rules:
 
+- **Backups: Manage gives access to everything in the backups**, also without the **Download backup archives** extra. Whoever creates or edits a job chooses its target and whether the archive is encrypted, so they can have any stack or volume on the hosts and clusters they cover written to a place they can read. That includes volume data and every file in the stack folder, such as `compose.yaml` or an `app.env`. An environment saved in Dockmesh with secrets encryption on (the default) is in the archive only as the encrypted `.env.age`. A `.env` that is stored unencrypted is readable: one saved with `DOCKMESH_SECRETS_ENCRYPT_ENV=false`, or one put into the folder by hand, as long as the environment has not been saved in Dockmesh since. Give this level only to people who may see that data.
 - The host of a run is the one it was taken on, even if its job was moved later; viewing and restoring a run, and where a restore goes by default, follow that host. Restoring onto another host needs that host in scope too.
 - Restoring a stack run writes the stack's compose file and environment, so it also needs **Deploy** on that stack (**Manage** to create a new one), on the restore host and on the host the stack is deployed on.
+- Restoring a stack run under another stack name also needs the right to read the environment of the stack in the backup, on the host or cluster the run was taken on: **Deploy** on that stack or the **See environment values** extra. The copy contains that environment, so everyone who may read the copy's environment sees the original's.
+- A cluster job and its runs need the Backups level on the cluster (a `cluster` assignment, or one on everything), narrowed to the stack for a stack job: a role on that stack covers it too. A role on a host that is a node of the cluster does not reach them, also not for that node's copy. **Where the data is** needs View there and lists only the volumes of the job's source. Restoring a cluster run needs Operate there; its stack files also need **Deploy** on the stack on the cluster (**Manage** to create a new one).
 - Testing, editing or deleting a saved target needs access to every job that uses it.
 - System backup jobs, their runs and their targets are admin-only (Settings & audit: Manage on everything), as is the target the audit log is archived to. Jobs and runs that back up Dockmesh's own volumes are admin-only too, since those volumes hold the proxy's TLS keys.
 

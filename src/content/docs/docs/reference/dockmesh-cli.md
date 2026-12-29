@@ -1,7 +1,7 @@
 ---
 title: dockmesh and dockmesh-agent commands
 description: Every subcommand and flag of the dockmesh server binary and the dockmesh-agent binary.
-lastUpdated: 2026-12-12T10:23:33Z
+lastUpdated: 2026-12-27T15:00:29Z
 ---
 
 The `dockmesh` binary is both the server and its admin tool. Run without arguments (or with `serve`) it starts the server; every other subcommand runs once on the server host and exits. These commands work directly on the database and data directory, so they need no API token. For remote, token-based work use [dmctl](/docs/reference/dmctl/).
@@ -53,7 +53,6 @@ Most commands open the database and apply pending migrations first (`doctor`, `a
 | Command | Purpose |
 |---|---|
 | `serve` | Start the HTTP server and the agent mTLS listener (default) |
-| `init` | Deprecated wrapper on `setup apply` |
 | `setup apply` / `setup example` | Set up a new install from a setup file / print a template |
 | `setup new-code` | Print a one-time code that opens the setup wizard |
 | `setup status` | Say whether the setup is still unfinished |
@@ -81,17 +80,6 @@ dockmesh serve --env-file /var/lib/dockmesh/dockmesh.env
 Starts the web UI and REST API on `DOCKMESH_HTTP_ADDR` (default `:8080`, over HTTPS or HTTP as `DOCKMESH_TLS_MODE` says) and the agent listener on `DOCKMESH_AGENT_LISTEN` (default `:8443`). The flags are `--env-file` and `--check-config`, which only checks the config (TLS mode, listen address, a data directory the account can write, readable certificate files) without writing anything and exits 0 or 1. A new install runs setup mode over HTTPS with the certificate in `<data root>/.setup/`, and keeps everything it creates there until setup is applied, so a restart before that comes back into setup mode. On SIGINT or SIGTERM the server marks itself not ready, waits two seconds, then shuts down. The server never creates an account by itself. It starts in setup mode only on an install without accounts that has no env file, no database and no data, or whose env file still has `DOCKMESH_SETUP_FORCE=true`; any other install without accounts logs the `dockmesh admin create` command to run.
 
 After a system restore was staged in the UI, the server exits with status 75 so the service manager starts it again; on that start it swaps the restored files in before it opens the database.
-
-## init
-
-`dockmesh init` is deprecated and will be removed in 0.7.0; every run prints a warning. It is a thin wrapper on [`setup apply`](#setup-apply) and asks no questions any more:
-
-```bash
-sudo dockmesh init --file /root/dockmesh-setup.yaml
-sudo dockmesh init --yes --data-dir /var/lib/dockmesh --base-url https://dockmesh.example.com:8080
-```
-
-`--file` is the same as `setup apply --file`. `--yes` builds the setup from `--data-dir`, `--listen`, `--admin-user` (default `admin`) and `--base-url`, generates a 20-character admin password, writes it to a new file (`--password-file`, default `/root/dockmesh-admin-password` as root, mode 0600; the file must not exist yet), applies it exactly like a setup file and prints the file's path, never the password. `--service` and `--systemd` are accepted and ignored. Without `--yes` or `--file` it stops with an error.
 
 ## setup apply
 
@@ -144,7 +132,9 @@ Secrets are never written into the file: the admin password is `admin.password_f
 | `tls.trusted_proxies` | the listen address; loopback when it listens on all addresses | With `mode: proxy`: addresses or networks of your proxy, comma separated; a network wider than /8 (IPv6 /32) is refused. |
 | `proxy.enabled` | `false`, `true` with `tls.mode: caddy` | Turns the managed Caddy proxy on; ports 80 and 443 must be free. |
 | `proxy.acme_email` | none | ACME email for the proxy's certificates; required with `tls.mode: caddy`, which also needs `address.base_url` with a DNS name and creates the proxy route for it. |
+| `proxy.image_updates` | `automatic` | How the proxy's Caddy image is updated: `automatic`, `notify` or `pinned`; see [Automatic image updates](/docs/features/reverse-proxy/#automatic-image-updates). Only with the proxy on, not with `restore`. |
 | `notifications` | none | A list of channels to create. Each entry has `type` (`email`, `ntfy`, `gotify`, `webhook`, `discord`, `slack`, `teams`, `pushover`, `pagerduty`), an optional `name` and the channel's fields (as in **Alerts** → **Channels**). Secret fields (URLs of webhook-style channels, tokens, keys, the SMTP password) are only accepted as `<field>_file`, a file holding the value alone. |
+| `image_updates.min_age_days` | `0` | Days a new image waits before it is announced as an update, 0 to 365; see [Minimum age](/docs/features/image-updates/#minimum-age). Not with `restore`. |
 | `restore.backup_file`, `restore.key_file` | | A system backup to restore instead of `admin`. |
 
 `--dry-run` checks the file and the host and changes nothing. `--porcelain` prints `key=value` lines (`warning`, `url`, `fingerprint`, `admin`; `check=ok` with `--dry-run`) for the installer. As root, the setup file and every file it names must be regular files owned by root and, like their directories, writable only by root; a symlink is refused. Applies are serialized with the wizard's, and a failed apply puts everything back and leaves `dockmesh.service` stopped. Without root or outside Linux (a container, a source build, `make dev SETUP_FILE=<file>`) it sets up the data directory of `DOCKMESH_DATA_DIR` in place and writes no config or unit; `address.http_addr`, `address.agent_port` and `tls` then come from the environment, and a `stacks_dir` other than the server's own is refused.
@@ -252,7 +242,7 @@ sudo -u dockmesh dockmesh admin unlock --user admin
 | `unlock` | `--user` (username or ID, required) | Clears a login lockout and the failed-attempt counters; the password stays |
 | `list-users` | none | Prints ID, username, assignments, email and MFA status |
 
-After `admin create` on a running server, restart the service (`sudo systemctl restart dockmesh`): until then the new account can sign in, but its role has no effect.
+After `admin create` on a running server, restart the service (`sudo systemctl restart dockmesh`): until then the new account can sign in, but its role has no effect. For a server in a container, see [Get back in from the server](/docs/admin/users/#get-back-in-from-the-server).
 
 When `--password` is omitted, the command prompts without echo, or reads the password from stdin when stdin is not a terminal. Prefer the prompt or stdin over `--password`, which ends up in shell history and `ps`. Passwords must meet the password policy. See [Permissions](/docs/concepts/permissions/) for the roles.
 

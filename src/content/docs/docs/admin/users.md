@@ -1,7 +1,7 @@
 ---
 title: Users
 description: Create, invite and remove user accounts, give them access, reset passwords, and get back in when no admin can sign in.
-lastUpdated: 2026-12-26T10:12:19Z
+lastUpdated: 2026-12-26T11:04:47Z
 ---
 
 Every person who uses Dockmesh gets an account. An account alone gives no access: access comes from **assignments**, a role on everything, a host, a host tag, a stack or a cluster. What each role allows is in [Permissions](/docs/concepts/permissions/).

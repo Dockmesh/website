@@ -1,7 +1,7 @@
 ---
 title: Uninstall
 description: Remove the Dockmesh server with uninstall.sh, remove agents, and clean up what the script leaves behind.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-27T15:00:29Z
 ---
 
 `scripts/uninstall.sh` removes the server installation. It is attached to every GitHub release as `uninstall.sh` and served at `get.dockmesh.dev/uninstall`. It never stops or removes containers and never touches Docker itself. Stacks you deployed keep running after Dockmesh is gone.
@@ -20,9 +20,9 @@ It asks one question per component:
 
 | Question | Default | Removes |
 |---|---|---|
-| Stop the running service? | yes | `systemctl disable --now dockmesh.service` (macOS: `launchctl bootout`), then kills remaining `/usr/local/bin/dockmesh` processes |
-| Remove service unit / plist? | yes | `/etc/systemd/system/dockmesh.service` (macOS: `/Library/LaunchDaemons/dev.dockmesh.service.plist`) |
-| Remove the dockmesh binary? | yes | `dockmesh`, `dockmesh.bak` and `dmctl` in `/usr/local/bin` (or `DOCKMESH_INSTALL_DIR`) |
+| Stop the running service? | yes | `systemctl disable --now` for `dockmesh.service` and the root updater (`dockmesh-update.path`, `dockmesh-update.service`) (macOS: `launchctl bootout`), then kills remaining `/usr/local/bin/dockmesh` processes |
+| Remove service unit / plist? | yes | `dockmesh.service`, `dockmesh-update.path` and `dockmesh-update.service` in `/etc/systemd/system`, and the updater's working directory `/var/lib/dockmesh-update` (macOS: `/Library/LaunchDaemons/dev.dockmesh.service.plist`) |
+| Remove the dockmesh binary? | yes | `dockmesh`, `dockmesh.bak`, `dockmesh.prev` and `dmctl` in `/usr/local/bin` (or `DOCKMESH_INSTALL_DIR`) |
 | Remove agent installer + bundled binaries? | yes | The asset directory, normally `/usr/local/share/dockmesh` |
 | Remove data directory (DB, stacks, age-keys)? | **no** | Dockmesh's files in the data root, see below |
 | Remove the 'dockmesh' service user? | yes | `userdel dockmesh` (Linux only), after killing its processes. Kept as long as the data root or `/etc/dockmesh` is kept |
@@ -50,7 +50,8 @@ The script refuses a data root that is not a plain absolute path, has a symlink 
 `--purge`, or answering yes to the data directory question, removes only the files Dockmesh writes, from the data root and from `/var/lib/dockmesh` (macOS: `/usr/local/var/dockmesh`), where setup keeps its state before the wizard has chosen the data root:
 
 - the database with its WAL, SHM and pre-migration and pre-update snapshots
-- `secrets.env`, the age key `secrets.age-key` with its key history, `audit-genesis.sha256`, `audit-chain.key` and the agent and web certificates and keys
+- `secrets.env`, the age key `secrets.age-key` with its key history, `audit-genesis.sha256`, `audit-chain.key` and the agent and web certificates and keys, also the ones `dockmesh ca rotate` replaced
+- `proxy-secrets/` with DNS provider credentials and uploaded certificates. A `dockmesh-proxy` container that keeps running can't read them again after a restart
 - the scanner, Git and proxy socket caches in `data/`, the update, agent release, setup and restore staging directories, and `dockmesh.env`
 - every stack directory that holds only `compose.yaml`, `compose.<environment>.yaml`, `.env`, `.env.age`, `.dockmesh.meta.json` and empty directories
 
@@ -60,7 +61,7 @@ Everything else stays, and the script prints one `keep` line with the reason for
 keep    /srv/dockmesh/stacks/app: contains files not written by Dockmesh (e.g. data/db.sqlite)
 ```
 
-That covers a stack directory with data a container wrote through a relative bind mount, a directory a container mounts (even an empty one), a symlink, or any other file; all stacks when Docker can't be asked which directories containers mount; directories not owned by the `dockmesh` account; local backups and audit archives such as `data/backups`; what a restore or a failed setup set aside; and anything the script doesn't know. A data root that is used by an agent on the same host is kept as well. The data root itself is removed only once it is empty. If it is a mount point, the mount point stays. `--purge` stops the server first and also removes `/etc/dockmesh`. When something it keeps still belongs to the `dockmesh` account, the account stays too, so a new account can't inherit those files. The summary at the end lists every kept path again.
+That covers a stack directory with data a container wrote through a relative bind mount, a directory a container mounts (even an empty one), a symlink, or any other file; all stacks when Docker can't be asked which directories containers mount; directories not owned by the `dockmesh` account; local backups and audit archives such as `data/backups`; what a restore or a failed setup set aside; the stacks of a system restore that was waiting for the next start (`<stacks directory>.restore-staged`), which can be the only copy on the host (the staged database and key go, so encrypted `.env.age` files in it need the key from that backup); and anything the script doesn't know. A data root that is used by an agent on the same host is kept as well. The data root itself is removed only once it is empty. If it is a mount point, the mount point stays. `--purge` stops the server first and also removes `/etc/dockmesh`. When something it keeps still belongs to the `dockmesh` account, the account stays too, so a new account can't inherit those files. The summary at the end lists every kept path again.
 
 When the data root itself stays because something in it was kept, `--purge` leaves an empty `.dockmesh-purged` file in it. A new install then does not count the kept stacks and restore set-asides there as the data of an earlier install and starts in setup mode; a database, `secrets.env`, an age key or the agent CA that is still there keeps the new install closed as before. The setup wizard removes the file when it takes the directory over.
 
@@ -87,15 +88,6 @@ sudo docker rm -f dockmesh-proxy
 sudo docker volume rm dockmesh-caddy-data dockmesh-caddy-config
 ```
 
-**Root updater.** The updater's units and files stay. Remove them with:
-
-```bash
-sudo systemctl disable --now dockmesh-update.path dockmesh-update.service
-sudo rm -f /etc/systemd/system/dockmesh-update.path /etc/systemd/system/dockmesh-update.service /usr/local/bin/dockmesh.prev
-sudo rm -rf /var/lib/dockmesh-update
-sudo systemctl daemon-reload
-```
-
 **Drop-ins.** Your changes to the service in `/etc/systemd/system/dockmesh.service.d/` stay. Remove them with `sudo rm -r /etc/systemd/system/dockmesh.service.d` and `sudo systemctl daemon-reload`.
 
 **Backups.** Local backup targets, in the data root (`data/backups`) or elsewhere such as `/srv/backups`, and archives on remote targets are not touched.
@@ -116,7 +108,7 @@ sudo dockmesh-agent uninstall
 
 It lists what it removes and what it keeps, then asks before it changes anything:
 
-- **Removed:** the `dockmesh-agent` service and its updater units, the binary (`/usr/local/bin/dockmesh-agent`, and `<data>/bin` of agents in the old layout), `/etc/dockmesh-agent` with `agent.env`, and the agent's certificate, key, staging and update files in its data directory.
+- **Removed:** the `dockmesh-agent` service and its updater units, the binary (`/usr/local/bin/dockmesh-agent`, and `<data>/bin` of agents in the old layout), `/etc/dockmesh-agent` with `agent.env`, and the agent's certificate, key, staging and update files and its records of deployed stacks in its data directory.
 - **Kept:** the stacks directory and the `dockmesh-agent` user. Drop-in files you wrote for the service (`dockmesh-agent.service.d`) are kept as well.
 - **Never touched:** containers, volumes, images and Docker itself. Stacks keep running; manage them with `docker compose` in `<stacks dir>/<stack>`.
 

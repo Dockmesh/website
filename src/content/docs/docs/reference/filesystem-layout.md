@@ -1,7 +1,7 @@
 ---
 title: Filesystem layout
 description: Where the Dockmesh server, the agent and the installers put the database, keys, stacks and binaries.
-lastUpdated: 2026-12-12T02:35:13Z
+lastUpdated: 2026-12-25T08:54:06Z
 ---
 
 Dockmesh keeps stack definitions as files and runtime state in one SQLite database. This page lists every path it uses, so you know what to back up, what to protect and what is safe to delete. All server paths come from environment variables, see [Environment variables](/docs/reference/environment-variables/#paths).
@@ -32,6 +32,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 │   ├── backups/                 default directory of local backup targets
 │   ├── backup-spool/            temporary copies during restores, stack and system backups and WebDAV uploads (0700)
 │   ├── caddy-admin/             socket of the proxy's admin API (0700)
+│   ├── proxy-secrets/           DNS provider credentials and uploaded certificates with their keys as files, mounted read-only into the proxy (0700; only with either)
 │   ├── grype-db/                vulnerability database of the scanner
 │   ├── scan-tmp/                image archives while they are scanned
 │   ├── .restore-staged/         a system restore waiting for the next start
@@ -43,7 +44,7 @@ Dockmesh keeps stack definitions as files and runtime state in one SQLite databa
 └── stacks.pre-restore-<time>/   stacks replaced by a system restore
 ```
 
-A system backup holds the data directory and the stacks directory. It leaves out `backups/`, `.restore-staged/`, `.pre-restore/`, `backup-spool/`, `caddy-admin/`, `grype-db/`, `scan-tmp/` and the database snapshots; `audit-archive/`, `update/` and `dockmesh.env` sit outside the data directory and are not in it either, so copy the audit archive yourself if you keep one there. Files that `DOCKMESH_SECRETS_PATH`, `DOCKMESH_SECRETS_KEY_PATH` or `DOCKMESH_AUDIT_GENESIS_PATH` move out of the data directory are not in a system backup.
+A system backup holds the data directory and the stacks directory. It leaves out `backups/`, `.restore-staged/`, `.pre-restore/`, `backup-spool/`, `caddy-admin/`, `proxy-secrets/` (written again from the database at start), `grype-db/`, `scan-tmp/` and the database snapshots; `audit-archive/`, `update/` and `dockmesh.env` sit outside the data directory and are not in it either, so copy the audit archive yourself if you keep one there. Files that `DOCKMESH_SECRETS_PATH`, `DOCKMESH_SECRETS_KEY_PATH` or `DOCKMESH_AUDIT_GENESIS_PATH` move out of the data directory are not in a system backup.
 
 What each file is for:
 
@@ -124,6 +125,7 @@ The server writes its log to stdout and stderr, so on Linux read it with `journa
 | `/var/lib/dockmesh-agent/stacks/<stack>/` | Mirror of stacks deployed to this host: `compose.yaml`, `.dockmesh.meta.json` and the other files of the stack directory on the server, plus relative bind-mount data. `DOCKMESH_STACKS_DIR` in `agent.env` puts new stacks elsewhere |
 | `/var/lib/dockmesh-agent/staging/` | Temporary deploy directories |
 | `/var/lib/dockmesh-agent/stackfiles/` | One record per stack of the files the agent wrote into its stack directory, so a later deploy replaces or removes only those |
+| `/var/lib/dockmesh-agent/stacklinks/` | One record per stack of the links out of its directory that its last deploy mounted, so a later deploy notices a new or changed one. `{}` for a stack without such links |
 | `/usr/local/bin/dockmesh-agent` | Agent binary, owned by root and replaced only by the root updater (old one kept as `dockmesh-agent.prev`); on legacy agents a copy refreshed at every service start |
 | `/var/lib/dockmesh-agent/update/` | Managed agents: release staged for the root updater, its `request`, `pending` and `result.json`, and `running` (the version that connected last) |
 | `/var/lib/dockmesh-agent-update/` | Managed agents: the root updater's own working directory (root only) |
